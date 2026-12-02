@@ -11,7 +11,9 @@ namespace EcencyApi.Handlers;
 /// description - description of announcement
 /// button_text - text of actionable button
 /// button_link - link that actionable button opens
-/// path - which path it should show, supports regex on location
+/// path - which path it should show: a regex on the location, or an array of them
+///        (shown when any matches). Only web reads it; the mobile apps show every
+///        entry wherever they are
 /// auth - should there be authorized/logged in user to show announcement
 /// ops - hive uri format operation for mobile app signing
 /// proposal_ids - hive proposal ids for an inline support prompt; web builds the
