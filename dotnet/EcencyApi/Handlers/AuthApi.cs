@@ -7,14 +7,21 @@ using EcencyApi.Infrastructure;
 namespace EcencyApi.Handlers;
 
 /// <summary>
-/// Port of src/server/handlers/auth-api.ts, plus the getTokenUrl/decodeToken
-/// helpers it uses from src/common/helper/hive-signer.ts.
+/// Port of src/server/handlers/auth-api.ts, plus the decodeToken helper it
+/// uses from src/common/helper/hive-signer.ts.
 /// </summary>
 public static class AuthApi
 {
-    /// <summary>hive-signer.ts getTokenUrl — values interpolated raw, not URL-encoded.</summary>
-    private static string GetTokenUrl(string code, string secret) =>
-        $"https://hivesigner.com/api/oauth2/token?code={code}&client_secret={secret}";
+    internal sealed record HsToken(string Url, HttpMethod Method, JsonObject Payload);
+
+    /// <summary>
+    /// The HiveSigner code exchange. The code and the app secret go in the JSON
+    /// body, never the query string: a URL is what servers and proxies log.
+    /// (The Node service and this port's first version put both in the URL.)
+    /// </summary>
+    internal static HsToken HsTokenRequest(string code, string secret) =>
+        new("https://hivesigner.com/api/oauth2/token", HttpMethod.Post,
+            new JsonObject { ["code"] = code, ["client_secret"] = secret });
 
     /// <summary>
     /// hive-signer.ts decodeToken: normalize base64url -> base64, decode with
@@ -81,8 +88,9 @@ public static class AuthApi
             return;
         }
 
+        var token = HsTokenRequest(code, Config.HsClientSecret);
         await Upstream.Pipe(
-            Upstream.BaseApiRequest(GetTokenUrl(code, Config.HsClientSecret), HttpMethod.Get), ctx);
+            Upstream.BaseApiRequest(token.Url, token.Method, payload: token.Payload), ctx);
     }
 
     public static async Task HsTokenCreate(HttpContext ctx)
