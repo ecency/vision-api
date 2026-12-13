@@ -107,15 +107,22 @@ public class HsTokenWireTests
     [Fact]
     public async Task SendsAJsonPostWithTheBodyAndNoQuery()
     {
-        var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-        probe.Start();
-        var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
-        probe.Stop();
-
-        using var listener = new System.Net.HttpListener();
-        var url = $"http://127.0.0.1:{port}/api/oauth2/token/";
-        listener.Prefixes.Add(url);
-        listener.Start();
+        // A free port can be taken between the probe and Start: retry on a fresh one.
+        System.Net.HttpListener listener = null!;
+        string url = "";
+        for (var attempt = 0; ; attempt++)
+        {
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            listener = new System.Net.HttpListener();
+            url = $"http://127.0.0.1:{port}/api/oauth2/token/";
+            listener.Prefixes.Add(url);
+            try { listener.Start(); break; }
+            catch (System.Net.HttpListenerException) when (attempt < 4) { listener.Close(); }
+        }
+        using var _ = listener;
 
         string? method = null, contentType = null, query = null, body = null;
         var serve = Task.Run(async () =>
@@ -133,7 +140,7 @@ public class HsTokenWireTests
 
         var token = AuthApi.HsTokenRequest("a+b/c=d&e", "x&y=z+/%20");
         var response = await AuthApi.DefaultHsTokenUpstream(url, token.Method, token.Payload);
-        await serve;
+        await serve.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal("POST", method);
         Assert.Equal("application/json", contentType);
