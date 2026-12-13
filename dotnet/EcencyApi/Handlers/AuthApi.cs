@@ -19,8 +19,17 @@ public static class AuthApi
 
     internal static void ResetHsTokenUpstream() => HsTokenUpstream = DefaultHsTokenUpstream;
 
-    internal static Task<UpstreamResponse> DefaultHsTokenUpstream(string url, HttpMethod method, JsonNode? payload) =>
-        Upstream.BaseApiRequest(url, method, payload: payload);
+    // The body carries the app secret, so a redirect is never followed (it would
+    // resend the body to the origin it names) and answers as an upstream failure.
+    internal static async Task<UpstreamResponse> DefaultHsTokenUpstream(string url, HttpMethod method, JsonNode? payload)
+    {
+        var r = await Upstream.BaseApiRequest(url, method, payload: payload, client: Upstream.HttpNoRedirect);
+        if (r.Status is >= 300 and < 400)
+        {
+            throw new HttpRequestException($"token exchange answered with redirect {r.Status}");
+        }
+        return r;
+    }
 
     /// <summary>
     /// The HiveSigner code exchange. The code and the app secret go in the JSON

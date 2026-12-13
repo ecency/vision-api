@@ -82,6 +82,22 @@ public static class Upstream
     };
 
     /// <summary>
+    /// Same as <see cref="Http"/> but never follows redirects. For requests whose
+    /// body carries a credential: a 307/308 keeps the method and the body, so a
+    /// followed redirect would resend the credential to whatever origin it names.
+    /// </summary>
+    public static readonly HttpClient HttpNoRedirect = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        AutomaticDecompression = DecompressionMethods.All,
+        AllowAutoRedirect = false,
+        MaxConnectionsPerServer = 512,
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    /// <summary>
     /// Mirror of baseApiRequest(url, method, headers, payload, params, timeout).
     /// Always sends a JSON body ({} minimum) like axios does with data: {...payload} —
     /// including on GET — so upstreams observe identical requests.
@@ -94,7 +110,8 @@ public static class Upstream
         IEnumerable<KeyValuePair<string, string>>? headers = null,
         JsonNode? payload = null,
         IEnumerable<KeyValuePair<string, string?>>? query = null,
-        int timeoutMs = DefaultTimeoutMs)
+        int timeoutMs = DefaultTimeoutMs,
+        HttpClient? client = null)
     {
         var finalUrl = AppendQuery(url, query);
 
@@ -130,7 +147,7 @@ public static class Upstream
         HttpResponseMessage resp;
         try
         {
-            resp = await Http.SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token);
+            resp = await (client ?? Http).SendAsync(req, HttpCompletionOption.ResponseContentRead, cts.Token);
         }
         catch (OperationCanceledException e) when (cts.IsCancellationRequested)
         {

@@ -79,7 +79,10 @@ public class HsTokenRefreshHandlerTests : IDisposable
         Assert.Equal("https://hivesigner.com/api/oauth2/token", sent.Url);
         Assert.Equal(HttpMethod.Post, sent.Method);
         Assert.Equal(Code, sent.Payload!["code"]!.GetValue<string>());
-        Assert.Equal(Config.HsClientSecret, sent.Payload!["client_secret"]!.GetValue<string>());
+        // Not Assert.Equal: a failure would print the configured secret.
+        Assert.True(
+            sent.Payload!["client_secret"]!.GetValue<string>() == Config.HsClientSecret,
+            "client_secret is not the configured secret");
         Assert.Equal(200, ctx.Response.StatusCode);
         Assert.Equal("""{"access_token":"a"}""", CurationDeskTestSupport.Body(ctx));
     }
@@ -107,21 +110,7 @@ public class HsTokenWireTests
     [Fact]
     public async Task SendsAJsonPostWithTheBodyAndNoQuery()
     {
-        // A free port can be taken between the probe and Start: retry on a fresh one.
-        System.Net.HttpListener listener = null!;
-        string url = "";
-        for (var attempt = 0; ; attempt++)
-        {
-            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
-            probe.Start();
-            var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
-            probe.Stop();
-            listener = new System.Net.HttpListener();
-            url = $"http://127.0.0.1:{port}/api/oauth2/token/";
-            listener.Prefixes.Add(url);
-            try { listener.Start(); break; }
-            catch (System.Net.HttpListenerException) when (attempt < 4) { listener.Close(); }
-        }
+        var (listener, url) = StartListener();
         using var _ = listener;
 
         string? method = null, contentType = null, query = null, body = null;
@@ -147,5 +136,56 @@ public class HsTokenWireTests
         Assert.Equal("", query);
         Assert.Equal("""{"code":"a+b/c=d&e","client_secret":"x&y=z+/%20"}""", body);
         Assert.Equal(200, response.Status);
+    }
+
+    [Fact]
+    public async Task ARedirectIsNeverFollowed()
+    {
+        var (target, targetUrl) = StartListener();
+        using var t = target;
+        var hits = 0;
+        _ = Task.Run(async () =>
+        {
+            while (target.IsListening)
+            {
+                try { var c = await target.GetContextAsync(); Interlocked.Increment(ref hits); c.Response.Close(); }
+                catch { return; }
+            }
+        });
+
+        var (origin, originUrl) = StartListener();
+        using var o = origin;
+        var serve = Task.Run(async () =>
+        {
+            var ctx = await origin.GetContextAsync();
+            ctx.Response.StatusCode = 307;
+            ctx.Response.RedirectLocation = targetUrl;
+            ctx.Response.Close();
+        });
+
+        var token = AuthApi.HsTokenRequest("code", "secret");
+        await Assert.ThrowsAsync<HttpRequestException>(
+            () => AuthApi.DefaultHsTokenUpstream(originUrl, token.Method, token.Payload));
+        await serve.WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Delay(300);
+
+        Assert.Equal(0, Volatile.Read(ref hits));
+    }
+
+    // A free port can be taken between the probe and Start: retry on a fresh one.
+    private static (System.Net.HttpListener Listener, string Url) StartListener()
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            probe.Start();
+            var port = ((System.Net.IPEndPoint)probe.LocalEndpoint).Port;
+            probe.Stop();
+            var listener = new System.Net.HttpListener();
+            var url = $"http://127.0.0.1:{port}/api/oauth2/token/";
+            listener.Prefixes.Add(url);
+            try { listener.Start(); return (listener, url); }
+            catch (System.Net.HttpListenerException) when (attempt < 4) { listener.Close(); }
+        }
     }
 }
