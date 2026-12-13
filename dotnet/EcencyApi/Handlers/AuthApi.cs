@@ -19,7 +19,7 @@ public static class AuthApi
 
     internal static void ResetHsTokenUpstream() => HsTokenUpstream = DefaultHsTokenUpstream;
 
-    private static Task<UpstreamResponse> DefaultHsTokenUpstream(string url, HttpMethod method, JsonNode? payload) =>
+    internal static Task<UpstreamResponse> DefaultHsTokenUpstream(string url, HttpMethod method, JsonNode? payload) =>
         Upstream.BaseApiRequest(url, method, payload: payload);
 
     /// <summary>
