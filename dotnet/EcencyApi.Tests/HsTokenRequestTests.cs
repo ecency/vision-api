@@ -45,3 +45,58 @@ public class HsTokenRequestTests
         Assert.Equal(2, body.AsObject().Count);
     }
 }
+
+/// <summary>HsTokenRefresh sends exactly the request <see cref="AuthApi.HsTokenRequest"/> builds.</summary>
+[Collection("hs-token")]
+public class HsTokenRefreshHandlerTests : IDisposable
+{
+    private readonly List<(string Url, HttpMethod Method, JsonNode? Payload)> _sent = new();
+
+    // A code that decodes to a JSON object, so the handler goes upstream.
+    private static readonly string Code = Convert.ToBase64String(
+            System.Text.Encoding.UTF8.GetBytes("""{"signed_message":{"type":"refresh","app":"ecency.app"},"authors":["alice"]}"""))
+        .Replace('+', '-').Replace('/', '_').Replace('=', '.');
+
+    public HsTokenRefreshHandlerTests()
+    {
+        AuthApi.HsTokenUpstream = (url, method, payload) =>
+        {
+            _sent.Add((url, method, payload?.DeepClone()));
+            return Task.FromResult(CurationDeskTestSupport.JsonResponse(200, """{"access_token":"a"}"""));
+        };
+    }
+
+    public void Dispose() => AuthApi.ResetHsTokenUpstream();
+
+    [Fact]
+    public async Task PostsTheCodeInTheBodyAndPassesTheAnswerThrough()
+    {
+        var ctx = CurationDeskTestSupport.Post("/auth-api/hs-token-refresh", JsJson.Stringify(new JsonObject { ["code"] = Code }));
+
+        await AuthApi.HsTokenRefresh(ctx);
+
+        var sent = Assert.Single(_sent);
+        Assert.Equal("https://hivesigner.com/api/oauth2/token", sent.Url);
+        Assert.Equal(HttpMethod.Post, sent.Method);
+        Assert.Equal(Code, sent.Payload!["code"]!.GetValue<string>());
+        Assert.Equal(Config.HsClientSecret, sent.Payload!["client_secret"]!.GetValue<string>());
+        Assert.Equal(200, ctx.Response.StatusCode);
+        Assert.Equal("""{"access_token":"a"}""", CurationDeskTestSupport.Body(ctx));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"code":"bm90LWEtdG9rZW4"}""")]
+    public async Task AnUnusableCodeIs401WithoutAnUpstreamCall(string body)
+    {
+        var ctx = CurationDeskTestSupport.Post("/auth-api/hs-token-refresh", body);
+
+        await AuthApi.HsTokenRefresh(ctx);
+
+        Assert.Empty(_sent);
+        Assert.Equal(401, ctx.Response.StatusCode);
+    }
+}
+
+[CollectionDefinition("hs-token", DisableParallelization = true)]
+public class HsTokenCollection { }

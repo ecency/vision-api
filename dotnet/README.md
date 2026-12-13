@@ -170,6 +170,10 @@ same CPU budget**.
 
 ## Known intentional divergences
 
+- **`/auth-api/hs-token-refresh` sends the code exchange as a POST body.** The
+  Node handler (and the first C# port) called HiveSigner's token endpoint with
+  `code` and `client_secret` in the URL query string, which servers and proxies
+  log. It now POSTs them as JSON. The response to the client is unchanged.
 - **`/auth-api/hs-token-refresh` with a missing `code`.** The Node handler calls
   `code.replace(...)` on `undefined`, throwing inside an async Express handler —
   an unhandled rejection that leaves the request hanging with no response. The

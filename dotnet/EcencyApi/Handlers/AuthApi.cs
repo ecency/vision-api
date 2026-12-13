@@ -14,6 +14,14 @@ public static class AuthApi
 {
     internal sealed record HsToken(string Url, HttpMethod Method, JsonObject Payload);
 
+    // Seam for tests: the request HsTokenRefresh sends upstream.
+    internal static Func<string, HttpMethod, JsonNode?, Task<UpstreamResponse>> HsTokenUpstream = DefaultHsTokenUpstream;
+
+    internal static void ResetHsTokenUpstream() => HsTokenUpstream = DefaultHsTokenUpstream;
+
+    private static Task<UpstreamResponse> DefaultHsTokenUpstream(string url, HttpMethod method, JsonNode? payload) =>
+        Upstream.BaseApiRequest(url, method, payload: payload);
+
     /// <summary>
     /// The HiveSigner code exchange. The code and the app secret go in the JSON
     /// body, never the query string: a URL is what servers and proxies log.
@@ -89,8 +97,7 @@ public static class AuthApi
         }
 
         var token = HsTokenRequest(code, Config.HsClientSecret);
-        await Upstream.Pipe(
-            Upstream.BaseApiRequest(token.Url, token.Method, payload: token.Payload), ctx);
+        await Upstream.Pipe(HsTokenUpstream(token.Url, token.Method, token.Payload), ctx);
     }
 
     public static async Task HsTokenCreate(HttpContext ctx)
