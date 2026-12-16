@@ -31,6 +31,7 @@ public class RecapPathTests
     [InlineData(".abc")]
     [InlineData("abc.")]
     [InlineData("ab_cd")]
+    [InlineData("good-karma\n")]
     [InlineData("")]
     [InlineData(null)]
     public void AnythingElseIsNoAccount(string? account)
@@ -52,10 +53,22 @@ public class RecapPathTests
     [InlineData("general")]
     [InlineData("hive-1/../x")]
     [InlineData("hive-12345678901")]
+    [InlineData("hive-139531\n")]       // a trailing newline must not pass the end anchor
     [InlineData(null)]
     public void AnythingElseIsNoCommunity(string? community)
     {
         Assert.Null(PrivateApi.RecapCommunityPath(2026, community));
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(2015)]
+    public void AYearBeforeHiveHasNoRecap(int year)
+    {
+        Assert.Null(PrivateApi.RecapAccountPath(year, "good-karma"));
+        Assert.Null(PrivateApi.RecapCommunityPath(year, "hive-139531"));
+        Assert.Equal("recap/2025/good-karma", PrivateApi.RecapAccountPath(2025, "good-karma"));
     }
 
     [Fact]

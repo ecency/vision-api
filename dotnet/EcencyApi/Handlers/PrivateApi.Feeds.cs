@@ -407,8 +407,11 @@ public static partial class PrivateApi
 
     // ---- Year recap (esync snapshots, ecency/esync-py#108) ----
 
+    // Hive's first year; anything earlier cannot have a recap, so it never costs an upstream call.
+    private const int RecapMinYear = 2016;
+
     private static readonly System.Text.RegularExpressions.Regex RecapCommunity =
-        new("^hive-[0-9]{1,10}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        new(@"\Ahive-[0-9]{1,10}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);  // \z: $ also matches before a final newline
 
     /// <summary>
     /// Upstream path for an account's recap, or null when the value is not a Hive
@@ -418,13 +421,21 @@ public static partial class PrivateApi
     /// </summary>
     public static string? RecapAccountPath(int year, string? account)
     {
-        var name = (account ?? "").Trim().TrimStart('@').ToLowerInvariant();
+        if (year < RecapMinYear)
+        {
+            return null;
+        }
+        var name = (account ?? "").TrimStart('@').ToLowerInvariant();
         return HiveNames.IsAccountName(name) ? $"recap/{year}/{name}" : null;
     }
 
     /// <summary>Upstream path for a community's recap, or null unless it is hive-&lt;digits&gt;.</summary>
     public static string? RecapCommunityPath(int year, string? community)
     {
+        if (year < RecapMinYear)
+        {
+            return null;
+        }
         var name = (community ?? "").ToLowerInvariant();
         return RecapCommunity.IsMatch(name) ? $"recap/{year}/community/{name}" : null;
     }
