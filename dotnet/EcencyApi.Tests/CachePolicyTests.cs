@@ -19,6 +19,7 @@ public class CachePolicyTests
             { "pro-members", CachePolicy.ProMembers },
             { "announcements", CachePolicy.Announcements },
             { "post-tips", CachePolicy.PostTips },
+            { "recap", CachePolicy.Recap },
             { "desk-feed", CachePolicy.CurationDeskFeed },
             { "desk-status", CachePolicy.CurationDeskStatus },
             { "desk-roster", CachePolicy.CurationDeskRoster },
