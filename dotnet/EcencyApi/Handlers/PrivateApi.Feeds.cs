@@ -559,8 +559,9 @@ public static partial class PrivateApi
             await ctx.SendJson(404, new JsonObject { ["reason"] = "not_found" });
             return;
         }
-        // One snapshot per account or community, the same for every visitor; the batch
-        // rewrites it nightly, so an hour of reuse is safe.
+        // One snapshot per account or community, the same for every visitor. Kept for
+        // minutes only, with no stale window, so a recap its owner hides stops being
+        // served soon after.
         ctx.CacheWhenOk(CachePolicy.Recap);
         await Upstream.Pipe(ApiClient.ApiRequest(path, HttpMethod.Get), ctx);
     }
