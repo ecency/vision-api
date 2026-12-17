@@ -299,9 +299,22 @@ RECAP_DIVERGENCE = (
     "answers with the unmatched-GET template page while this one proxies the recap snapshot. "
     "Purely additive.")
 
+RECAP_OWNER_DIVERGENCE = (
+    "Owner year recap routes, added after the port. The reference build has no such route "
+    "and answers 404 (POST); this one answers 503 while the shared service secret is "
+    "unconfigured (before it validates anything), 401 for a missing or invalid signed code, "
+    "400 for a bad year or flag, and otherwise proxies. Purely additive.")
+
+RECAP_OWNER_ROUTES = [
+    f"/private-api/recap/{route}::{case}"
+    for route in ("owner", "visibility")
+    for case in ("min", "pop", "badcode")
+]
+
 KNOWN_DIVERGENCES = {
     "/private-api/recap/2026/good-karma::get": RECAP_DIVERGENCE,
     "/private-api/recap/2026/community/hive-139531::get": RECAP_DIVERGENCE,
+    **{route: RECAP_OWNER_DIVERGENCE for route in RECAP_OWNER_ROUTES},
     "/auth-api/hs-token-refresh::min":
         "Node hangs the socket (unhandled promise rejection: code.replace on undefined) "
         "when `code` is missing; the C# port returns 401 Unauthorized instead.",

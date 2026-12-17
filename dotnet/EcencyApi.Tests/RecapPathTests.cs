@@ -107,8 +107,8 @@ public class RecapPathTests
     }
 
     [Fact]
-    public void ARecapIsCacheableForAnHour()
+    public void ARecapIsCacheableBriefly()
     {
-        Assert.StartsWith("public, max-age=3600", CachePolicy.Recap);
+        Assert.Equal("public, max-age=300", CachePolicy.Recap);
     }
 }
