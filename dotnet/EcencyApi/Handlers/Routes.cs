@@ -74,6 +74,8 @@ public static partial class Routes
         app.MapGet("/private-api/waves/trending/authors", PrivateApi.WavesTrendingAuthors);
         app.MapGet("/private-api/recap/{year}/{account}", PrivateApi.RecapAccount);
         app.MapGet("/private-api/recap/{year}/community/{community}", PrivateApi.RecapCommunityGet);
+        app.MapPost("/private-api/recap/owner", PrivateApi.RecapOwner);
+        app.MapPost("/private-api/recap/visibility", PrivateApi.RecapVisibility);
         // Cacheable twin of the POST /private-api/post-tips below; both hit the
         // same upstream. Registered as GET so the response can be reused.
         app.MapGet("/private-api/post-tips/{author}/{permlink}", PrivateApi.TipsGet);

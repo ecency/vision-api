@@ -458,6 +458,100 @@ public static partial class PrivateApi
     private static string? FeedsRouteParam(HttpContext ctx, string name) =>
         ctx.Request.RouteValues[name]?.ToString();
 
+    // ---- Year recap, owner side (#144) ----
+    //
+    // Rewards, Points and the hide switch are the owner's. The account comes only
+    // from the signed code; a body username is never read. The backend's owner
+    // routes trust the caller for the account, so every call carries the internal
+    // service token (the desk's), and without it configured both routes answer 503
+    // before any validation, like the desk routes.
+
+    /// <summary>The upstream call of the owner routes; replaceable so tests can observe it.</summary>
+    internal static Func<string, HttpMethod, IEnumerable<KeyValuePair<string, string>>, JsonNode?, Task<UpstreamResponse>>
+        RecapUpstream = (endpoint, method, headers, payload) => ApiClient.ApiRequest(endpoint, method, headers, payload);
+
+    /// <summary>Signed-code validation, replaceable for tests (no chain RPC).</summary>
+    internal static Func<JsonObject, Task<string?>> RecapValidateCode = ValidateCode;
+
+    /// <summary>
+    /// The year a body names: a JSON integer, or null (400). Strings and fractions
+    /// are refused rather than coerced, so one year has one spelling.
+    /// </summary>
+    internal static int? RecapBodyYear(JsonObject body)
+    {
+        var node = body.Field("year");
+        if (!JsVal.IsNumber(node) || JsVal.AsNumber(node) is not double year
+            || year != Math.Floor(year) || year < int.MinValue || year > int.MaxValue)
+        {
+            return null;
+        }
+        return (int)year;
+    }
+
+    /// <summary>
+    /// Shared front of both owner routes: token, signed code, year. Returns the
+    /// account and year, or null once it has answered.
+    /// </summary>
+    private static async Task<(string Token, string Account, int Year)?> RecapOwnerFront(HttpContext ctx, JsonObject body)
+    {
+        ctx.Response.Headers.CacheControl = "no-store";
+        var token = DeskToken;
+        if (token == null)
+        {
+            await ctx.SendText(503, "recap owner routes not configured");
+            return null;
+        }
+        var account = await RecapValidateCode(body);
+        if (string.IsNullOrEmpty(account))
+        {
+            await ctx.SendText(401, "Unauthorized");
+            return null;
+        }
+        if (RecapBodyYear(body) is not int year)
+        {
+            await ctx.SendText(400, "Invalid year");
+            return null;
+        }
+        if (year < RecapMinYear)
+        {
+            await ctx.SendJson(404, new JsonObject { ["reason"] = "not_found" });
+            return null;
+        }
+        return (token, account, year);
+    }
+
+    /// <summary>POST /private-api/recap/owner {code, year}: the session's own recap, rewards and Points included.</summary>
+    public static async Task RecapOwner(HttpContext ctx)
+    {
+        var body = await ctx.ReadBody();
+        if (await RecapOwnerFront(ctx, body) is not var (token, account, year))
+        {
+            return;
+        }
+        await Upstream.Pipe(RecapUpstream($"recap-owner/{year}/{account}", HttpMethod.Get,
+            DeskHeaders(token), null), ctx);
+    }
+
+    /// <summary>POST /private-api/recap/visibility {code, year, hidden}: hide or show that year's public recap.</summary>
+    public static async Task RecapVisibility(HttpContext ctx)
+    {
+        var body = await ctx.ReadBody();
+        // The flag is checked after the front, so an anonymous caller learns nothing
+        // about the body grammar before it is refused.
+        if (await RecapOwnerFront(ctx, body) is not var (token, account, year))
+        {
+            return;
+        }
+        var flag = body.Field("hidden");
+        if (JsVal.AsBool(flag) is not bool hidden)  // a JSON true or false only, never coerced
+        {
+            await ctx.SendText(400, "Invalid hidden");
+            return;
+        }
+        await Upstream.Pipe(RecapUpstream($"recap-owner/{year}/{account}/visibility", HttpMethod.Put,
+            DeskHeaders(token), new JsonObject { ["hidden"] = hidden }), ctx);
+    }
+
     private static async Task RecapPipe(HttpContext ctx, string? path)
     {
         if (path == null)
