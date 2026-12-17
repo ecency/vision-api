@@ -404,4 +404,70 @@ public static partial class PrivateApi
 
         return any ? sign * value : double.NaN;
     }
+
+    // ---- Year recap (esync snapshots, ecency/esync-py#108) ----
+
+    // Hive's first year; anything earlier cannot have a recap, so it never costs an upstream call.
+    private const int RecapMinYear = 2016;
+
+    private static readonly System.Text.RegularExpressions.Regex RecapCommunity =
+        new(@"\Ahive-[0-9]{1,10}\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant);  // \z: $ also matches before a final newline
+
+    /// <summary>
+    /// Upstream path for an account's recap, or null when the value is not a Hive
+    /// account name. Route values arrive percent-decoded and the upstream call carries
+    /// this service's credentials, so only a real account name may reach the path
+    /// (same reasoning as <see cref="PostTipsPath"/>). Lowercased, one leading '@' dropped.
+    /// </summary>
+    public static string? RecapAccountPath(int year, string? account)
+    {
+        if (year < RecapMinYear)
+        {
+            return null;
+        }
+        var name = (account ?? "").ToLowerInvariant();
+        if (name.StartsWith('@'))
+        {
+            name = name[1..];  // one '@' is a prefix; a second one is no account
+        }
+        return HiveNames.IsAccountName(name) ? $"recap/{year}/{name}" : null;
+    }
+
+    /// <summary>Upstream path for a community's recap, or null unless it is hive-&lt;digits&gt;.</summary>
+    public static string? RecapCommunityPath(int year, string? community)
+    {
+        if (year < RecapMinYear)
+        {
+            return null;
+        }
+        var name = (community ?? "").ToLowerInvariant();
+        return RecapCommunity.IsMatch(name) ? $"recap/{year}/community/{name}" : null;
+    }
+
+    /// <summary>GET /private-api/recap/{year}/{account}: the account's year recap snapshot.</summary>
+    public static Task RecapAccount(HttpContext ctx) =>
+        RecapPipe(ctx, RecapAccountPath(RecapYear(ctx), FeedsRouteParam(ctx, "account")));
+
+    /// <summary>GET /private-api/recap/{year}/community/{community}: the community's recap.</summary>
+    public static Task RecapCommunityGet(HttpContext ctx) =>
+        RecapPipe(ctx, RecapCommunityPath(RecapYear(ctx), FeedsRouteParam(ctx, "community")));
+
+    private static int RecapYear(HttpContext ctx) =>
+        int.TryParse(ctx.Request.RouteValues["year"]?.ToString(), out var year) ? year : 0;
+
+    private static string? FeedsRouteParam(HttpContext ctx, string name) =>
+        ctx.Request.RouteValues[name]?.ToString();
+
+    private static async Task RecapPipe(HttpContext ctx, string? path)
+    {
+        if (path == null)
+        {
+            await ctx.SendJson(404, new JsonObject { ["reason"] = "not_found" });
+            return;
+        }
+        // One snapshot per account or community, the same for every visitor; the batch
+        // rewrites it nightly, so an hour of reuse is safe.
+        ctx.CacheWhenOk(CachePolicy.Recap);
+        await Upstream.Pipe(ApiClient.ApiRequest(path, HttpMethod.Get), ctx);
+    }
 }

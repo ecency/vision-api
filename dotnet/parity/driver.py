@@ -36,6 +36,9 @@ PARAM_VALUES = {
     "duration": "week",
     "fiat": "usd",
     "token": "hive",
+    "year": "2026",
+    "account": "good-karma",
+    "community": "hive-139531",
 }
 
 # Route-specific populated bodies (minimal variant is always {}).
@@ -291,7 +294,14 @@ RECOVERY_ROUTES = ["/private-api/recovery/status::get"] + [
 ]
 
 # Cases where the C# port intentionally differs from Node (Node bugs the port fixes).
+RECAP_DIVERGENCE = (
+    "Year recap routes, added after the port. The reference build has no such route, so it "
+    "answers with the unmatched-GET template page while this one proxies the recap snapshot. "
+    "Purely additive.")
+
 KNOWN_DIVERGENCES = {
+    "/private-api/recap/2026/good-karma::get": RECAP_DIVERGENCE,
+    "/private-api/recap/2026/community/hive-139531::get": RECAP_DIVERGENCE,
     "/auth-api/hs-token-refresh::min":
         "Node hangs the socket (unhandled promise rejection: code.replace on undefined) "
         "when `code` is missing; the C# port returns 401 Unauthorized instead.",

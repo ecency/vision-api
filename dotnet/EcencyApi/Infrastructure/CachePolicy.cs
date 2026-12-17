@@ -39,6 +39,12 @@ public static class CachePolicy
     public const string PostTips = "public, max-age=60, stale-while-revalidate=600";
 
     /// <summary>
+    /// A year recap snapshot (account or community): public chain data plus Points
+    /// totals, the same for every visitor, rewritten by a nightly batch.
+    /// </summary>
+    public const string Recap = "public, max-age=3600, stale-while-revalidate=86400";
+
+    /// <summary>
     /// Curation desk public reads. `max-age=0` makes browsers revalidate on every
     /// poll while `s-maxage` lets shared caches absorb the polling; the in-process
     /// memo of each route uses the same s-maxage as its TTL (see
