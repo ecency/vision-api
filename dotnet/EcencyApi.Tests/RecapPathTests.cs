@@ -1,6 +1,7 @@
 using EcencyApi.Handlers;
 using EcencyApi.Infrastructure;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Xunit;
 
@@ -79,8 +80,29 @@ public class RecapPathTests
         var patterns = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(d => d.Endpoints).OfType<RouteEndpoint>()
             .Select(e => e.RoutePattern.RawText).ToHashSet();
-        Assert.Contains("/private-api/recap/{year:int}/{account}", patterns);
-        Assert.Contains("/private-api/recap/{year:int}/community/{community}", patterns);
+        Assert.Contains("/private-api/recap/{year}/{account}", patterns);
+        Assert.Contains("/private-api/recap/{year}/community/{community}", patterns);
+    }
+
+    [Theory]
+    [InlineData("abc")]
+    [InlineData("99999999999")]   // overflows int
+    [InlineData("2026.5")]
+    public async Task AMalformedYearAnswersJson404(string year)
+    {
+        foreach (var handler in new Func<HttpContext, Task>[] { PrivateApi.RecapAccount, PrivateApi.RecapCommunityGet })
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Response.Body = new MemoryStream();
+            ctx.Request.RouteValues["year"] = year;
+            ctx.Request.RouteValues["account"] = "good-karma";
+            ctx.Request.RouteValues["community"] = "hive-139531";
+            await handler(ctx);
+            ctx.Response.Body.Position = 0;
+            var body = await new StreamReader(ctx.Response.Body).ReadToEndAsync();
+            Assert.Equal(404, ctx.Response.StatusCode);
+            Assert.Contains("not_found", body);
+        }
     }
 
     [Fact]
