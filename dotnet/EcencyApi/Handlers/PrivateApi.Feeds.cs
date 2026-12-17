@@ -489,10 +489,12 @@ public static partial class PrivateApi
     }
 
     /// <summary>
-    /// Shared front of both owner routes: token, signed code, year. Returns the
-    /// account and year, or null once it has answered.
+    /// Shared front of both owner routes: token, then the body, signed code and
+    /// year. Returns them, or null once it has answered. The body is read only once
+    /// the routes are configured, so an unconfigured service answers 503 whatever
+    /// was sent, a malformed body included.
     /// </summary>
-    private static async Task<(string Token, string Account, int Year)?> RecapOwnerFront(HttpContext ctx, JsonObject body)
+    private static async Task<(string Token, JsonObject Body, string Account, int Year)?> RecapOwnerFront(HttpContext ctx)
     {
         ctx.Response.Headers.CacheControl = "no-store";
         var token = DeskToken;
@@ -501,6 +503,7 @@ public static partial class PrivateApi
             await ctx.SendText(503, "recap owner routes not configured");
             return null;
         }
+        var body = await ctx.ReadBody();
         var account = await RecapValidateCode(body);
         if (string.IsNullOrEmpty(account))
         {
@@ -517,14 +520,13 @@ public static partial class PrivateApi
             await ctx.SendJson(404, new JsonObject { ["reason"] = "not_found" });
             return null;
         }
-        return (token, account, year);
+        return (token, body, account, year);
     }
 
     /// <summary>POST /private-api/recap/owner {code, year}: the session's own recap, rewards and Points included.</summary>
     public static async Task RecapOwner(HttpContext ctx)
     {
-        var body = await ctx.ReadBody();
-        if (await RecapOwnerFront(ctx, body) is not var (token, account, year))
+        if (await RecapOwnerFront(ctx) is not var (token, _, account, year))
         {
             return;
         }
@@ -535,10 +537,9 @@ public static partial class PrivateApi
     /// <summary>POST /private-api/recap/visibility {code, year, hidden}: hide or show that year's public recap.</summary>
     public static async Task RecapVisibility(HttpContext ctx)
     {
-        var body = await ctx.ReadBody();
         // The flag is checked after the front, so an anonymous caller learns nothing
         // about the body grammar before it is refused.
-        if (await RecapOwnerFront(ctx, body) is not var (token, account, year))
+        if (await RecapOwnerFront(ctx) is not var (token, body, account, year))
         {
             return;
         }

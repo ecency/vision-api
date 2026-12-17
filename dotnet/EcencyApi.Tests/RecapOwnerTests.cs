@@ -148,6 +148,10 @@ public class RecapOwnerTests : IDisposable
         Assert.Equal(503, (await Visibility("{\"code\":\"as:alice\",\"year\":2026,\"hidden\":true}")).Response.StatusCode);
         Assert.Equal(0, validations);
         Assert.Empty(_upstream.Calls);
+
+        // a malformed body gets the same answer: the body is read only once configured
+        Assert.Equal(503, (await Owner("{")).Response.StatusCode);
+        Assert.Equal(503, (await Visibility("{")).Response.StatusCode);
     }
 
     [Fact]
