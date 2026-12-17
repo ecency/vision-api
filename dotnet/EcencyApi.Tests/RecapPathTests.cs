@@ -33,6 +33,7 @@ public class RecapPathTests
     [InlineData("abc.")]
     [InlineData("ab_cd")]
     [InlineData("good-karma\n")]
+    [InlineData("@@good-karma")]          // only one leading @ is a prefix
     [InlineData("")]
     [InlineData(null)]
     public void AnythingElseIsNoAccount(string? account)

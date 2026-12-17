@@ -417,7 +417,7 @@ public static partial class PrivateApi
     /// Upstream path for an account's recap, or null when the value is not a Hive
     /// account name. Route values arrive percent-decoded and the upstream call carries
     /// this service's credentials, so only a real account name may reach the path
-    /// (same reasoning as <see cref="PostTipsPath"/>). Lowercased, a leading '@' dropped.
+    /// (same reasoning as <see cref="PostTipsPath"/>). Lowercased, one leading '@' dropped.
     /// </summary>
     public static string? RecapAccountPath(int year, string? account)
     {
@@ -425,7 +425,11 @@ public static partial class PrivateApi
         {
             return null;
         }
-        var name = (account ?? "").TrimStart('@').ToLowerInvariant();
+        var name = (account ?? "").ToLowerInvariant();
+        if (name.StartsWith('@'))
+        {
+            name = name[1..];  // one '@' is a prefix; a second one is no account
+        }
         return HiveNames.IsAccountName(name) ? $"recap/{year}/{name}" : null;
     }
 
