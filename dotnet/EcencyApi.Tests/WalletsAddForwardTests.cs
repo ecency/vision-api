@@ -60,15 +60,18 @@ public class WalletsAddForwardTests : IDisposable
 
         var expected = JsonNode.Parse(
             """{"username":"alice","token":"SOL","address":"a1","meta":{"k":"v"},"proof":{"signature":"sig"}}""");
-        Assert.Equal(expected!.ToJsonString(), (await _received)!.ToJsonString());
+        Assert.Equal(expected!.ToJsonString(), (await _received.WaitAsync(TimeSpan.FromSeconds(10)))!.ToJsonString());
         Assert.Equal(406, ctx.Response.StatusCode);
         Assert.Contains("the reason", CurationDeskTestSupport.Body(ctx));
     }
 
-    [Fact]
-    public async Task AnEndpointWithADotSegmentIsNotSent()
+    [Theory]
+    [InlineData("wallets/alice/./1")]
+    [InlineData("wallets/alice/.#1")]
+    [InlineData("wallets/alice/. ")]
+    public async Task AnEndpointWithADotSegmentIsNotSent(string endpoint)
     {
-        var answer = await ApiClient.ApiRequest("wallets/alice/./1", HttpMethod.Delete);
+        var answer = await ApiClient.ApiRequest(endpoint, HttpMethod.Delete);
         Assert.Equal(400, answer.Status);
         Assert.False(_received.IsCompleted);
     }
@@ -77,6 +80,6 @@ public class WalletsAddForwardTests : IDisposable
     public async Task DotsInNamesAndQueriesAreFine()
     {
         await ApiClient.ApiRequest("wallets/a.lice/1..2?address=a.b", HttpMethod.Post, null, new JsonObject());
-        Assert.NotNull(await _received);
+        Assert.NotNull(await _received.WaitAsync(TimeSpan.FromSeconds(10)));
     }
 }

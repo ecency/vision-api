@@ -82,9 +82,9 @@ public static class ApiClient
     /// <summary>No endpoint has "." or ".." segments; one that does was built from a bad value.</summary>
     private static bool HasDotSegment(string endpoint)
     {
-        var path = endpoint.Split('?', 2)[0];
+        var path = endpoint.Split(['?', '#'], 2)[0];
         path = Uri.UnescapeDataString(Uri.UnescapeDataString(path));
-        return path.Split('/', '\\').Any(segment => segment is "." or "..");
+        return path.Split('/', '\\').Any(segment => segment.Trim() is "." or "..");
     }
 
     /// <summary>
