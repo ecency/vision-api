@@ -80,6 +80,37 @@ public static class ApiClient
     }
 
     /// <summary>
+    /// The overload an interpolated endpoint binds to, so its values are checked by
+    /// <see cref="UpstreamPath"/>. One that fails answers 400 and is not sent.
+    /// </summary>
+    public static Task<UpstreamResponse> ApiRequest(
+        UpstreamPath endpoint,
+        HttpMethod method,
+        IEnumerable<KeyValuePair<string, string>>? extraHeaders = null,
+        JsonNode? payload = null,
+        IEnumerable<KeyValuePair<string, string?>>? query = null,
+        int timeoutMs = Upstream.DefaultTimeoutMs) =>
+        endpoint.Value is { } path
+            ? ApiRequest(path, method, extraHeaders, payload, query, timeoutMs)
+            : Task.FromResult(BadRequest());
+
+    private static UpstreamResponse BadRequest() => new()
+    {
+        Status = 400,
+        RawText = "Bad Request",
+        Bytes = Encoding.UTF8.GetBytes("Bad Request"),
+        Headers = new HttpResponseHeaders2(new HttpResponseMessage()),
+    };
+
+    /// <summary>No endpoint has "." or ".." segments; one that does was built from a bad value.</summary>
+    private static bool HasDotSegment(string endpoint)
+    {
+        var path = endpoint.Split(['?', '#'], 2)[0];
+        path = Uri.UnescapeDataString(Uri.UnescapeDataString(path));
+        return path.Split('/', '\\').Any(segment => segment.Trim() is "." or "..");
+    }
+
+    /// <summary>
     /// apiRequest(endpoint, method, extraHeaders, payload, params, timeout).
     /// Throws ApiAuthException when PRIVATE_API_AUTH is unusable (Node rejects
     /// the promise, which pipe() turns into a 500).
@@ -92,6 +123,11 @@ public static class ApiClient
         IEnumerable<KeyValuePair<string, string?>>? query = null,
         int timeoutMs = Upstream.DefaultTimeoutMs)
     {
+        if (HasDotSegment(endpoint))
+        {
+            return Task.FromResult(BadRequest());
+        }
+
         var headers = RequiredAuthHeaders();
         if (extraHeaders != null)
         {

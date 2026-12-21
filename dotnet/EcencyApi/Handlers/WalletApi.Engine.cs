@@ -93,7 +93,7 @@ public static partial class WalletApi
 
     private static Task<UpstreamResponse> EngineRewardsRequest(string username, IEnumerable<KeyValuePair<string, string?>> query)
     {
-        var url = $"{EngineRewardsUrl}/@{username}";
+        var url = $"{EngineRewardsUrl}/@{Uri.EscapeDataString(username)}";
         return Upstream.BaseApiRequest(url, HttpMethod.Get, EngineHeaders, null, query, 30000);
     }
 
@@ -233,7 +233,7 @@ public static partial class WalletApi
     {
         try
         {
-            var url = $"{BaseSpkUrl}/@{username}";
+            var url = $"{BaseSpkUrl}/@{Uri.EscapeDataString(username)}";
             var response = await Upstream.BaseApiRequest(url, HttpMethod.Get, null, null, null, 30000);
             var data = DataOf(response);
             if (!JsJson.IsTruthy(data)) throw new Exception("Invalid spk data");
@@ -246,9 +246,10 @@ public static partial class WalletApi
         }
     }
 
-    private static async Task<JsonNode?> ApiRequestData(string endpoint)
+    private static async Task<JsonNode?> ApiRequestData(UpstreamPath endpoint)
     {
         var resp = await ApiClient.ApiRequest(endpoint, HttpMethod.Get);
+        if (resp.Status == 400) throw new Exception("failed to get data");
         var data = DataOf(resp);
         if (!JsJson.IsTruthy(data)) throw new Exception("failed to get data");
         return data;
@@ -281,7 +282,7 @@ public static partial class WalletApi
 
             var globalPropsTask = HiveExplorer.FetchGlobalProps();
             var accountTask = HiveExplorer.GetAccount(usernameForAccount);
-            var marketTask = ApiRequestData("market-data/latest");
+            var marketTask = ApiRequestData($"market-data/latest");
             var pointsTask = ApiRequestData($"users/{usernameForPath}");
             var engineTask = FetchEngineTokensWithBalance(usernameForPath);
             var spkTask = FetchSpkData(usernameForPath);
@@ -365,10 +366,9 @@ public static partial class WalletApi
         {
             var globalPropsPromise = HiveExplorer.FetchGlobalProps();
             var accountPromise = HiveExplorer.GetAccount(username);
-            var marketEndpoint = normalizedCurrency == "usd"
-                ? "market-data/latest"
-                : $"market-data/latest?currency={normalizedCurrency}";
-            var marketPromise = ApiRequestData(marketEndpoint);
+            var marketPromise = normalizedCurrency == "usd"
+                ? ApiRequestData($"market-data/latest")
+                : ApiRequestData($"market-data/latest?currency={normalizedCurrency}");
             var pointsPromise = ApiRequestData($"users/{username}");
             var enginePromise = FetchEngineTokensWithBalance(username);
 

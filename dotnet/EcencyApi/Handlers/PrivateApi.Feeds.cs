@@ -24,22 +24,21 @@ public static partial class PrivateApi
         var username = ctx.Request.RouteValues["username"]?.ToString();
         var maxId = ctx.Request.Query["max_id"];
 
-        var u = $"referrals/{username}?size=20";
         // JS `if (max_id)`: absent or single empty string is falsy; an array
         // (duplicate params) is truthy and interpolates comma-joined.
-        if (maxId.Count > 1 || (maxId.Count == 1 && !string.IsNullOrEmpty(maxId[0])))
-        {
-            u += $"&max_id={maxId.ToString()}";
-        }
+        var hasMaxId = maxId.Count > 1 || (maxId.Count == 1 && !string.IsNullOrEmpty(maxId[0]));
 
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(
+            hasMaxId
+                ? ApiClient.ApiRequest($"referrals/{username}?size=20&max_id={maxId}", HttpMethod.Get)
+                : ApiClient.ApiRequest($"referrals/{username}?size=20", HttpMethod.Get),
+            ctx);
     }
 
     public static async Task ReferralsStats(HttpContext ctx)
     {
         var username = ctx.Request.RouteValues["username"]?.ToString();
-        var u = $"referrals/{username}/stats";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"referrals/{username}/stats", HttpMethod.Get), ctx);
     }
 
     public static async Task Curation(HttpContext ctx)
@@ -92,38 +91,33 @@ public static partial class PrivateApi
         var author = FeedsBodyInterp(body, "author");
         var permlink = FeedsBodyInterp(body, "permlink");
 
-        var u = $"comment-history/{author}/{permlink}";
         // onlyMeta === '1' — strict equality: only the string "1" qualifies.
-        if (body.Str("onlyMeta") == "1")
-        {
-            u += "?only_meta=1";
-        }
-
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(
+            body.Str("onlyMeta") == "1"
+                ? ApiClient.ApiRequest($"comment-history/{author}/{permlink}?only_meta=1", HttpMethod.Get)
+                : ApiClient.ApiRequest($"comment-history/{author}/{permlink}", HttpMethod.Get),
+            ctx);
     }
 
     public static async Task WavesTags(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
         var tag = FeedsQueryInterp(ctx.Request.Query["tag"]);
-        var u = $"waves/tags?container={container}&tag={tag}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/tags?container={container}&tag={tag}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesAccount(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
         var username = FeedsQueryInterp(ctx.Request.Query["username"]);
-        var u = $"waves/account?container={container}&username={username}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/account?container={container}&username={username}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesFollowing(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
         var username = FeedsQueryInterp(ctx.Request.Query["username"]);
-        var u = $"waves/following?container={container}&username={username}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/following?container={container}&username={username}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesTrendingTags(HttpContext ctx)
@@ -144,8 +138,7 @@ public static partial class PrivateApi
     public static async Task WavesTrendingAuthors(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
-        var u = $"waves/trending/authors?container={container}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/trending/authors?container={container}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesFeed(HttpContext ctx)
@@ -222,13 +215,12 @@ public static partial class PrivateApi
         var body = await ctx.ReadBody();
         var username = FeedsBodyInterp(body, "username");
 
-        var u = $"users/{username}/points?size=50";
-        if (JsJson.IsTruthy(body.Field("type")))
-        {
-            u += $"&type={FeedsBodyInterp(body, "type")}";
-        }
-
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(
+            JsJson.IsTruthy(body.Field("type"))
+                ? ApiClient.ApiRequest(
+                    $"users/{username}/points?size=50&type={FeedsBodyInterp(body, "type")}", HttpMethod.Get)
+                : ApiClient.ApiRequest($"users/{username}/points?size=50", HttpMethod.Get),
+            ctx);
     }
 
     public static async Task Quests(HttpContext ctx)
