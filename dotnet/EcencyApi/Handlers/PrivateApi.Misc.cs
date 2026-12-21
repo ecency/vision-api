@@ -177,7 +177,7 @@ public static partial class PrivateApi
     {
         var currency = ctx.Request.Query["currency"].ToString();
         var queryString = currency.Length > 0 ? $"?currency={currency}" : "";
-        await Upstream.Pipe(ApiClient.ApiRequest($"market-data/latest{queryString}", HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest("market-data/latest" + queryString, HttpMethod.Get), ctx);
     }
 
     public static async Task Report(HttpContext ctx)

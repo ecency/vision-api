@@ -39,6 +39,8 @@ public static class SearchApi
     /// `${field}` template-literal coercion for body fields interpolated into
     /// upstream URLs: absent -> "undefined", null -> "null", etc.
     /// </summary>
+    private static string? PathOf(UpstreamPath path) => path.Value;
+
     private static string JsTemplate(JsonObject body, string key) =>
         body.TryGetPropertyValue(key, out var v) ? JsToString(v) : "undefined";
 
@@ -87,7 +89,12 @@ public static class SearchApi
     {
         var body = await ctx.ReadBody();
 
-        var url = $"{Config.SearchApiAddr}/search-follower/{JsTemplate(body, "following")}";
+        if (PathOf($"search-follower/{JsTemplate(body, "following")}") is not { } path)
+        {
+            await ctx.SendText(400, "Bad Request");
+            return;
+        }
+        var url = $"{Config.SearchApiAddr}/{path}";
 
         var payload = new JsonObject();
         CopyIfPresent(body, payload, "q");
@@ -100,7 +107,12 @@ public static class SearchApi
     {
         var body = await ctx.ReadBody();
 
-        var url = $"{Config.SearchApiAddr}/search-following/{JsTemplate(body, "follower")}";
+        if (PathOf($"search-following/{JsTemplate(body, "follower")}") is not { } path)
+        {
+            await ctx.SendText(400, "Bad Request");
+            return;
+        }
+        var url = $"{Config.SearchApiAddr}/{path}";
 
         var payload = new JsonObject();
         CopyIfPresent(body, payload, "q");
