@@ -471,8 +471,9 @@ public static partial class PrivateApi
         // No auth in the Node handler — forwarded as-is.
         var body = await ctx.ReadBody();
         var data = new JsonObject();
-        MiscCopyIfPresent(data, body, "username", "token", "address", "meta", "status");
-        await Upstream.Pipe(ApiClient.ApiRequest("wallet", HttpMethod.Post, null, data), ctx);
+        MiscCopyIfPresent(data, body, "username", "token", "address", "meta", "status", "proof");
+        // The service may look the wallet up on its chain before it answers.
+        await Upstream.Pipe(ApiClient.ApiRequest("wallet", HttpMethod.Post, null, data, null, 30000), ctx);
     }
 
     public static async Task WalletsUpdate(HttpContext ctx)

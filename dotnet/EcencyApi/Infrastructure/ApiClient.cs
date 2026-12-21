@@ -79,6 +79,14 @@ public static class ApiClient
         }
     }
 
+    /// <summary>No endpoint has "." or ".." segments; one that does was built from a bad value.</summary>
+    private static bool HasDotSegment(string endpoint)
+    {
+        var path = endpoint.Split('?', 2)[0];
+        path = Uri.UnescapeDataString(Uri.UnescapeDataString(path));
+        return path.Split('/', '\\').Any(segment => segment is "." or "..");
+    }
+
     /// <summary>
     /// apiRequest(endpoint, method, extraHeaders, payload, params, timeout).
     /// Throws ApiAuthException when PRIVATE_API_AUTH is unusable (Node rejects
@@ -92,6 +100,17 @@ public static class ApiClient
         IEnumerable<KeyValuePair<string, string?>>? query = null,
         int timeoutMs = Upstream.DefaultTimeoutMs)
     {
+        if (HasDotSegment(endpoint))
+        {
+            return Task.FromResult(new UpstreamResponse
+            {
+                Status = 400,
+                RawText = "Bad Request",
+                Bytes = Encoding.UTF8.GetBytes("Bad Request"),
+                Headers = new HttpResponseHeaders2(new HttpResponseMessage()),
+            });
+        }
+
         var headers = RequiredAuthHeaders();
         if (extraHeaders != null)
         {
