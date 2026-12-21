@@ -93,7 +93,7 @@ public static partial class WalletApi
 
     private static Task<UpstreamResponse> EngineRewardsRequest(string username, IEnumerable<KeyValuePair<string, string?>> query)
     {
-        var url = $"{EngineRewardsUrl}/@{username}";
+        var url = $"{EngineRewardsUrl}/@{Uri.EscapeDataString(username)}";
         return Upstream.BaseApiRequest(url, HttpMethod.Get, EngineHeaders, null, query, 30000);
     }
 
@@ -233,7 +233,7 @@ public static partial class WalletApi
     {
         try
         {
-            var url = $"{BaseSpkUrl}/@{username}";
+            var url = $"{BaseSpkUrl}/@{Uri.EscapeDataString(username)}";
             var response = await Upstream.BaseApiRequest(url, HttpMethod.Get, null, null, null, 30000);
             var data = DataOf(response);
             if (!JsJson.IsTruthy(data)) throw new Exception("Invalid spk data");

@@ -103,24 +103,21 @@ public static partial class PrivateApi
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
         var tag = FeedsQueryInterp(ctx.Request.Query["tag"]);
-        var u = $"waves/tags?container={container}&tag={tag}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/tags?container={container}&tag={tag}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesAccount(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
         var username = FeedsQueryInterp(ctx.Request.Query["username"]);
-        var u = $"waves/account?container={container}&username={username}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/account?container={container}&username={username}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesFollowing(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
         var username = FeedsQueryInterp(ctx.Request.Query["username"]);
-        var u = $"waves/following?container={container}&username={username}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/following?container={container}&username={username}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesTrendingTags(HttpContext ctx)
@@ -141,8 +138,7 @@ public static partial class PrivateApi
     public static async Task WavesTrendingAuthors(HttpContext ctx)
     {
         var container = FeedsQueryInterp(ctx.Request.Query["container"]);
-        var u = $"waves/trending/authors?container={container}";
-        await Upstream.Pipe(ApiClient.ApiRequest(u, HttpMethod.Get), ctx);
+        await Upstream.Pipe(ApiClient.ApiRequest($"waves/trending/authors?container={container}", HttpMethod.Get), ctx);
     }
 
     public static async Task WavesFeed(HttpContext ctx)

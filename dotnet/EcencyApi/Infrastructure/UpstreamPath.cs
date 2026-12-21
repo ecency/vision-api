@@ -33,7 +33,7 @@ public struct UpstreamPath
         var text = value?.ToString() ?? "";
         _invalid |= text.Any(char.IsControl) || (_inQuery
             ? text.AsSpan().IndexOfAny("#&") >= 0
-            : text.Length == 0 || text.Any(char.IsWhiteSpace) || text.AsSpan().IndexOfAny("/\\?#%") >= 0);
+            : text is "" or "." or ".." || text.Any(char.IsWhiteSpace) || text.AsSpan().IndexOfAny("/\\?#%") >= 0);
         _text.Append(text);
     }
 

@@ -26,6 +26,8 @@ public class UpstreamPathTests
     [InlineData("a#b")]
     [InlineData("a%2Fb")]
     [InlineData("a b")]
+    [InlineData(".")]
+    [InlineData("..")]
     [InlineData("a\nb")]
     [InlineData("")]
     [InlineData(null)]
