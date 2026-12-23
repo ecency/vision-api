@@ -283,8 +283,7 @@ public static class Upstream
             Console.Error.WriteLine($"pipe(): upstream timeout on {ctx.Request.Path}: {e.Message}");
             if (!ctx.Response.HasStarted)
             {
-                ctx.Response.StatusCode = 504;
-                await ctx.Response.WriteAsync("Upstream Timeout");
+                await ctx.SendText(504, "Upstream Timeout");
             }
             return;
         }
@@ -293,8 +292,7 @@ public static class Upstream
             Console.Error.WriteLine($"pipe(): error on {ctx.Request.Path}: {e.Message}");
             if (!ctx.Response.HasStarted)
             {
-                ctx.Response.StatusCode = 500;
-                await ctx.Response.WriteAsync("Server Error");
+                await ctx.SendText(500, "Server Error");
             }
             return;
         }

@@ -48,4 +48,53 @@ public class TextResponseTests
         await Routes.Fallback(ctx);
         Assert.StartsWith("text/html", ctx.Response.ContentType);
     }
+
+    [Theory]
+    [InlineData("{\"a\":\"<b>\"}")]
+    [InlineData("[\"<b>\"]")]
+    [InlineData("true")]
+    public async Task AnUpstreamObjectArrayOrBooleanIsJson(string json)
+    {
+        var ctx = Post("/x", "{}");
+        await Upstream.SendLikeExpress(ctx, 200, JsonNode.Parse(json), null);
+        Assert.Equal("application/json; charset=utf-8", ctx.Response.ContentType);
+    }
+
+    [Fact]
+    public async Task AJsonAnswerOfOurOwnIsJson()
+    {
+        var ctx = Post("/x", "{}");
+        await ctx.SendJson(400, new JsonObject { ["error"] = "a < b" });
+        Assert.Equal("application/json; charset=utf-8", ctx.Response.ContentType);
+    }
+
+    [Fact]
+    public async Task AFailedUpstreamAnswersInPlainText()
+    {
+        var late = Post("/x", "{}");
+        await Upstream.Pipe(Task.FromException<UpstreamResponse>(new UpstreamTimeoutException("u", new Exception())), late);
+        Assert.Equal((504, PlainText, "Upstream Timeout"), (late.Response.StatusCode, late.Response.ContentType, Body(late)));
+
+        var gone = Post("/x", "{}");
+        await Upstream.Pipe(Task.FromException<UpstreamResponse>(new HttpRequestException()), gone);
+        Assert.Equal((500, PlainText, "Server Error"), (gone.Response.StatusCode, gone.Response.ContentType, Body(gone)));
+    }
+
+    [Fact]
+    public async Task AnUncheckedSessionAnswersInPlainText()
+    {
+        var ctx = Post("/x", "{}");
+        await ServerErrors.Handle(ctx, () => throw new TokenCheckUnavailableException("x"));
+        Assert.Equal((503, PlainText), (ctx.Response.StatusCode, ctx.Response.ContentType));
+    }
+
+    [Fact]
+    public async Task TheNotFoundPageStaysHtmlAndEscapesThePath()
+    {
+        var ctx = Post("/<b>&'\"", "{}");
+        await Routes.Fallback(ctx);
+        Assert.Equal(404, ctx.Response.StatusCode);
+        Assert.StartsWith("text/html", ctx.Response.ContentType);
+        Assert.Contains("<pre>Cannot POST /%3Cb%3E&amp;&#39;%22</pre>", Body(ctx));
+    }
 }

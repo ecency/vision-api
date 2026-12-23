@@ -3,7 +3,8 @@
 A behavior-preserving rewrite of the Node/Express `vision-api` proxy in C#
 (.NET 10, ASP.NET Core minimal API). It is a **drop-in replacement**: same
 port (4000), same `/healthcheck.json` contract, same environment variables, and
-byte-for-byte identical HTTP responses across the deterministic request surface.
+byte-for-byte identical HTTP responses across the deterministic request surface,
+apart from the divergences listed below.
 
 ## Why C#
 
@@ -170,6 +171,8 @@ same CPU budget**.
 
 ## Known intentional divergences
 
+- **Texts are sent as `text/plain`**, where Express sends `text/html`. The template
+  page and the 404 page stay HTML.
 - **`/auth-api/hs-token-refresh` sends the code exchange as a POST body.** The
   Node handler (and the first C# port) called HiveSigner's token endpoint with
   `code` and `client_secret` in the URL query string, which servers and proxies
@@ -188,9 +191,9 @@ same CPU budget**.
   `:permlink` route params their POST routes never declared, so they always
   queried `undefined/undefined` upstream.
 
-All three are recorded in the parity harness's `KNOWN_DIVERGENCES`, together
-with every later intentional change (mostly routes added after the port, which
-the Node reference answers as unknown).
+The parity harness covers the texts in `reference_type` and records the others in
+`KNOWN_DIVERGENCES`, together with every later intentional change (mostly routes
+added after the port, which the Node reference answers as unknown).
 
 ## Remaining edges (low-risk, documented)
 

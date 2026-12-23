@@ -66,7 +66,7 @@ public static partial class PrivateApi
     };
 
     /// <summary>
-    /// Upstream path for the notifications feed, or null when the user is not an account
+    /// Upstream path for the notifications feed, or null when the user cannot be an account
     /// name (in any case, as in ResolveNotificationsTarget) or the filter is not a
     /// notification type.
     ///
@@ -78,7 +78,7 @@ public static partial class PrivateApi
     public static string? NotificationsPath(
         string username, string? filter, string? since, string? limit, bool fullScope)
     {
-        if (!HiveNames.IsAccountName(username.ToLowerInvariant())
+        if (!IsAccountNameShape(username.ToLowerInvariant())
             || (filter != null && !NotificationFilters.Contains(filter)))
         {
             return null;
