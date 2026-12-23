@@ -173,6 +173,9 @@ same CPU budget**.
 
 - **Texts are sent as `text/plain`**, where Express sends `text/html`. The template
   page and the 404 page stay HTML.
+- **`/private-api/notifications` answers 400** when the `code` is valid, but the `filter`
+  is not a notification type or the `user` does not have the form of an account name. An
+  empty value counts as not given.
 - **`/auth-api/hs-token-refresh` sends the code exchange as a POST body.** The
   Node handler (and the first C# port) called HiveSigner's token endpoint with
   `code` and `client_secret` in the URL query string, which servers and proxies
