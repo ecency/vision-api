@@ -57,30 +57,36 @@ public static partial class PrivateApi
     internal static Func<string, HttpMethod, JsonNode?, Task<UpstreamResponse>> DeviceUpstream =
         (endpoint, method, payload) => ApiClient.ApiRequest(endpoint, method, null, payload);
 
+    /// <summary>The notification types a feed can be narrowed to, as enotify names them.</summary>
+    private static readonly HashSet<string> NotificationFilters = new(StringComparer.Ordinal)
+    {
+        "activities", "rvotes", "mentions", "nfavorites", "nbookmarks", "follows", "replies",
+        "reblogs", "transfers", "delegations", "payouts", "scheduled_published",
+        "account_updates", "weekly_earnings", "tags"
+    };
+
     /// <summary>
-    /// Upstream path for the notifications feed, or null when a value cannot be
-    /// expressed as a single path segment.
+    /// Upstream path for the notifications feed, or null when the account cannot be
+    /// expressed as a single path segment or the filter is not a notification type.
     ///
-    /// Every caller-supplied value is escaped. These are arbitrary body strings, so
+    /// Every other caller-supplied value is escaped. These are arbitrary body strings, so
     /// one carrying `/`, `?` or `#` would otherwise be re-parsed as URL structure
     /// once this string becomes a Uri, addressing a different upstream resource with
     /// this service's credentials attached. Same reasoning as PostTipsPath.
     ///
-    /// Hive account names, filter names, notification ids and integer limits are all
-    /// unreserved characters, which EscapeDataString leaves byte-identical, so real
-    /// traffic is unaffected.
+    /// Hive account names, notification ids and integer limits are all unreserved
+    /// characters, which EscapeDataString leaves byte-identical, so real traffic is
+    /// unaffected.
     /// </summary>
     public static string? NotificationsPath(
         string username, string? filter, string? since, string? limit, bool fullScope)
     {
-        if (IsDotSegment(username) || (filter != null && IsDotSegment(filter)))
+        if (IsDotSegment(username) || (filter != null && !NotificationFilters.Contains(filter)))
         {
             return null;
         }
 
-        var u = filter != null
-            ? $"{Uri.EscapeDataString(filter)}/{Uri.EscapeDataString(username)}"
-            : $"activities/{Uri.EscapeDataString(username)}";
+        var u = $"{filter ?? "activities"}/{Uri.EscapeDataString(username)}";
 
         var query = new List<string>();
 

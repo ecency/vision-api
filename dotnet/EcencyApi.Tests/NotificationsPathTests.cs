@@ -40,17 +40,14 @@ public class NotificationsPathTests
     // A slash would add path segments and address a different resource. This is the
     // shape that made the nginx per-path allowlist load-bearing rather than routing
     // hygiene: `unread-count?x=` as a username reached a different upstream endpoint.
-    [InlineData("a/b", null)]
-    [InlineData("a", "b/c")]
+    [InlineData("a/b")]
     // A question mark would truncate the path and turn the rest into a query.
-    [InlineData("a?x=1", null)]
-    [InlineData("a", "b?x=1")]
+    [InlineData("a?x=1")]
     // A hash would truncate the path at a fragment.
-    [InlineData("a#f", null)]
-    [InlineData("a", "b#f")]
-    public void StructuralCharactersCannotEscapeTheirSegment(string username, string? filter)
+    [InlineData("a#f")]
+    public void StructuralCharactersCannotEscapeTheirSegment(string username)
     {
-        var path = PrivateApi.NotificationsPath(username, filter, null, null, false);
+        var path = PrivateApi.NotificationsPath(username, null, null, null, false);
 
         Assert.NotNull(path);
         Assert.DoesNotContain("?x=1", path);
@@ -62,13 +59,50 @@ public class NotificationsPathTests
     [Theory]
     // Dot segments cannot be fixed by escaping: Uri decodes %2E back to `.` before it
     // removes dot segments, so they have to be rejected outright.
-    [InlineData(".", null)]
-    [InlineData("..", null)]
-    [InlineData("a", ".")]
-    [InlineData("a", "..")]
-    public void DotSegmentsAreRejected(string username, string? filter)
+    [InlineData(".")]
+    [InlineData("..")]
+    public void DotSegmentsAreRejected(string username)
     {
-        Assert.Null(PrivateApi.NotificationsPath(username, filter, null, null, false));
+        Assert.Null(PrivateApi.NotificationsPath(username, null, null, null, false));
+    }
+
+    [Theory]
+    // What the site and the apps send.
+    [InlineData("activities")]
+    [InlineData("rvotes")]
+    [InlineData("mentions")]
+    [InlineData("nfavorites")]
+    [InlineData("nbookmarks")]
+    [InlineData("follows")]
+    [InlineData("replies")]
+    [InlineData("reblogs")]
+    [InlineData("transfers")]
+    [InlineData("delegations")]
+    [InlineData("payouts")]
+    [InlineData("scheduled_published")]
+    [InlineData("account_updates")]
+    [InlineData("weekly_earnings")]
+    [InlineData("tags")]
+    public void EachNotificationTypeIsAFilter(string filter)
+    {
+        Assert.Equal($"{filter}/a", PrivateApi.NotificationsPath("a", filter, null, null, false));
+    }
+
+    [Theory]
+    [InlineData("other")]
+    [InlineData("Follows")]
+    [InlineData("follows ")]
+    [InlineData("follows/b")]
+    [InlineData("follows?x=1")]
+    [InlineData("follows#f")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("")]
+    public void NothingElseIsAFilter(string filter)
+    {
+        // Also for the reader's own account.
+        Assert.Null(PrivateApi.NotificationsPath("a", filter, null, null, false));
+        Assert.Null(PrivateApi.NotificationsPath("a", filter, null, null, true));
     }
 
     [Fact]
