@@ -66,27 +66,25 @@ public static partial class PrivateApi
     };
 
     /// <summary>
-    /// Upstream path for the notifications feed, or null when the account cannot be
-    /// expressed as a single path segment or the filter is not a notification type.
+    /// Upstream path for the notifications feed, or null when the user is not an account
+    /// name (in any case, as in ResolveNotificationsTarget) or the filter is not a
+    /// notification type.
     ///
-    /// Every other caller-supplied value is escaped. These are arbitrary body strings, so
-    /// one carrying `/`, `?` or `#` would otherwise be re-parsed as URL structure
-    /// once this string becomes a Uri, addressing a different upstream resource with
-    /// this service's credentials attached. Same reasoning as PostTipsPath.
-    ///
-    /// Hive account names, notification ids and integer limits are all unreserved
-    /// characters, which EscapeDataString leaves byte-identical, so real traffic is
-    /// unaffected.
+    /// The cursor and the limit are escaped. They are arbitrary body strings, so one
+    /// carrying `&` or `#` would otherwise be re-parsed as URL structure once this string
+    /// becomes a Uri. Notification ids and integer limits are all unreserved characters,
+    /// which EscapeDataString leaves byte-identical, so real traffic is unaffected.
     /// </summary>
     public static string? NotificationsPath(
         string username, string? filter, string? since, string? limit, bool fullScope)
     {
-        if (IsDotSegment(username) || (filter != null && !NotificationFilters.Contains(filter)))
+        if (!HiveNames.IsAccountName(username.ToLowerInvariant())
+            || (filter != null && !NotificationFilters.Contains(filter)))
         {
             return null;
         }
 
-        var u = $"{filter ?? "activities"}/{Uri.EscapeDataString(username)}";
+        var u = $"{filter ?? "activities"}/{username}";
 
         var query = new List<string>();
 

@@ -504,7 +504,7 @@ public static partial class SsrRpc
     // or `null` exactly as JSON. This is a new internal contract read with
     // res.json() by one consumer, not a pipe of an upstream HTTP body, so the
     // Express res.send quirks the proxied routes preserve (null as an empty
-    // body, strings as text/html, numbers as text) do not apply here.
+    // body, strings and numbers as text) do not apply here.
 
     public static async Task Rpc(HttpContext ctx)
     {

@@ -6,19 +6,18 @@ namespace EcencyApi.Tests;
 /// <summary>
 /// The notifications handler builds an upstream path by interpolating four
 /// caller-supplied body values: the account name, the filter, a paging cursor and a
-/// limit. Body values are arbitrary strings, so anything structural left unescaped is
-/// re-parsed when the string becomes a Uri — and the upstream call carries this
-/// service's credentials, so a redirected path is a real problem. Same reasoning as
-/// PostTipsPathTests.
+/// limit. Body values are arbitrary strings, so the first two are checked and the others
+/// escaped: anything structural would be re-parsed when the string becomes a Uri, and the
+/// upstream call carries this service's credentials, so a redirected path is a real
+/// problem. Same reasoning as PostTipsPathTests.
 /// </summary>
 public class NotificationsPathTests
 {
     [Fact]
     public void RealRequestsAreUnchanged()
     {
-        // Hive names, filter names, notification ids and integer limits are all
-        // unreserved characters; escaping must be a no-op for them or this would
-        // change every live request.
+        // Notification ids and integer limits are unreserved characters; escaping must
+        // be a no-op for them or this would change every live request.
         Assert.Equal(
             "activities/good-karma",
             PrivateApi.NotificationsPath("good-karma", null, null, null, false));
@@ -37,33 +36,26 @@ public class NotificationsPathTests
     }
 
     [Theory]
-    // A slash would add path segments and address a different resource. This is the
-    // shape that made the nginx per-path allowlist load-bearing rather than routing
-    // hygiene: `unread-count?x=` as a username reached a different upstream endpoint.
     [InlineData("a/b")]
-    // A question mark would truncate the path and turn the rest into a query.
-    [InlineData("a?x=1")]
-    // A hash would truncate the path at a fragment.
-    [InlineData("a#f")]
-    public void StructuralCharactersCannotEscapeTheirSegment(string username)
-    {
-        var path = PrivateApi.NotificationsPath(username, null, null, null, false);
-
-        Assert.NotNull(path);
-        Assert.DoesNotContain("?x=1", path);
-        Assert.DoesNotContain("#f", path);
-        // The only separators left are the ones this builder wrote itself.
-        Assert.Equal(1, path!.Split('/').Length - 1);
-    }
-
-    [Theory]
-    // Dot segments cannot be fixed by escaping: Uri decodes %2E back to `.` before it
-    // removes dot segments, so they have to be rejected outright.
+    [InlineData("alice/b")]
+    [InlineData("alice?x=1")]
+    [InlineData("alice#f")]
+    [InlineData("alice ")]
+    [InlineData("alice%2Fb")]
+    [InlineData("../alice")]
     [InlineData(".")]
     [InlineData("..")]
-    public void DotSegmentsAreRejected(string username)
+    [InlineData("")]
+    public void OnlyAnAccountNameIsAUser(string username)
     {
         Assert.Null(PrivateApi.NotificationsPath(username, null, null, null, false));
+        Assert.Null(PrivateApi.NotificationsPath(username, "follows", null, null, true));
+    }
+
+    [Fact]
+    public void ANameInAnotherCaseIsOneToo()
+    {
+        Assert.Equal("activities/Good-Karma", PrivateApi.NotificationsPath("Good-Karma", null, null, null, false));
     }
 
     [Theory]
@@ -85,7 +77,7 @@ public class NotificationsPathTests
     [InlineData("tags")]
     public void EachNotificationTypeIsAFilter(string filter)
     {
-        Assert.Equal($"{filter}/a", PrivateApi.NotificationsPath("a", filter, null, null, false));
+        Assert.Equal($"{filter}/alice", PrivateApi.NotificationsPath("alice", filter, null, null, false));
     }
 
     [Theory]
@@ -101,8 +93,8 @@ public class NotificationsPathTests
     public void NothingElseIsAFilter(string filter)
     {
         // Also for the reader's own account.
-        Assert.Null(PrivateApi.NotificationsPath("a", filter, null, null, false));
-        Assert.Null(PrivateApi.NotificationsPath("a", filter, null, null, true));
+        Assert.Null(PrivateApi.NotificationsPath("alice", filter, null, null, false));
+        Assert.Null(PrivateApi.NotificationsPath("alice", filter, null, null, true));
     }
 
     [Fact]
@@ -122,11 +114,11 @@ public class NotificationsPathTests
         // Preserves the original branching: limit rides `&` when since is present and
         // `?` when it is not, so an existing client's paging URLs do not change shape.
         Assert.Equal(
-            "activities/x?since=s&limit=10",
-            PrivateApi.NotificationsPath("x", null, "s", "10", false));
+            "activities/alice?since=s&limit=10",
+            PrivateApi.NotificationsPath("alice", null, "s", "10", false));
         Assert.Equal(
-            "activities/x?limit=10",
-            PrivateApi.NotificationsPath("x", null, null, "10", false));
+            "activities/alice?limit=10",
+            PrivateApi.NotificationsPath("alice", null, null, "10", false));
     }
 
     [Fact]
