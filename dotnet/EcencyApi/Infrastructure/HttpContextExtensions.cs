@@ -70,11 +70,14 @@ public static class HttpContextExtensions
         }
     }
 
-    /// <summary>res.status(code).send(text) — Express string send (text/html).</summary>
+    /// <summary>The type of every text that is not a page (those are in Routes.Fallback).</summary>
+    public const string PlainText = "text/plain; charset=utf-8";
+
+    /// <summary>Sends a text, such as an error message, as plain text.</summary>
     public static async Task SendText(this HttpContext ctx, int status, string text)
     {
         ctx.Response.StatusCode = status;
-        ctx.Response.ContentType = "text/html; charset=utf-8";
+        ctx.Response.ContentType = PlainText;
         await ctx.Response.WriteAsync(text);
     }
 

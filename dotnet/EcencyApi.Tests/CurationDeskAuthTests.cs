@@ -590,7 +590,7 @@ public class CurationDeskAuthTests
         await Start(page);
         Assert.Equal(200, page.Response.StatusCode);
         Assert.Equal("<html>gateway login</html>", Body(page));
-        Assert.StartsWith("text/html", page.Response.ContentType);
+        Assert.StartsWith("text/plain", page.Response.ContentType);
         Assert.Null(CacheControl(page));
         Assert.Equal(0, CurationDeskMemo.Fresh.Count);
         Assert.Equal(0, CurationDeskMemo.LastGood.Count);

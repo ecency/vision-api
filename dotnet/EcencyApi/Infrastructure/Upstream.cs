@@ -268,8 +268,8 @@ public static class Upstream
     /// res.send() semantics — objects/arrays/bools serialize as JSON
     /// (application/json), a bare JSON number is sent as its string form
     /// (matching the explicit number->toString in pipe), strings are sent raw
-    /// (text/html like Express), transport errors become 504 "Upstream Timeout"
-    /// or 500 "Server Error".
+    /// (as plain text), transport errors become 504 "Upstream Timeout" or 500
+    /// "Server Error".
     /// </summary>
     public static async Task Pipe(Task<UpstreamResponse> upstreamTask, HttpContext ctx)
     {
@@ -283,8 +283,7 @@ public static class Upstream
             Console.Error.WriteLine($"pipe(): upstream timeout on {ctx.Request.Path}: {e.Message}");
             if (!ctx.Response.HasStarted)
             {
-                ctx.Response.StatusCode = 504;
-                await ctx.Response.WriteAsync("Upstream Timeout");
+                await ctx.SendText(504, "Upstream Timeout");
             }
             return;
         }
@@ -293,8 +292,7 @@ public static class Upstream
             Console.Error.WriteLine($"pipe(): error on {ctx.Request.Path}: {e.Message}");
             if (!ctx.Response.HasStarted)
             {
-                ctx.Response.StatusCode = 500;
-                await ctx.Response.WriteAsync("Server Error");
+                await ctx.SendText(500, "Server Error");
             }
             return;
         }
@@ -315,8 +313,8 @@ public static class Upstream
 
         if (rawText != null)
         {
-            // Non-JSON upstream body: axios kept the raw string; res.send(string) -> text/html
-            ctx.Response.ContentType = "text/html; charset=utf-8";
+            // Non-JSON upstream body: axios kept the raw string
+            ctx.Response.ContentType = HttpContextExtensions.PlainText;
             await ctx.Response.WriteAsync(rawText);
             return;
         }
@@ -337,12 +335,12 @@ public static class Upstream
             {
                 case JsonValueKind.Number:
                     // pipe(): typeof data === 'number' -> res.send(data.toString())
-                    ctx.Response.ContentType = "text/html; charset=utf-8";
+                    ctx.Response.ContentType = HttpContextExtensions.PlainText;
                     await ctx.Response.WriteAsync(JsJson.Stringify(json));
                     return;
                 case JsonValueKind.String:
-                    // res.send("str") sends the raw string as text/html
-                    ctx.Response.ContentType = "text/html; charset=utf-8";
+                    // res.send("str") sends the raw string
+                    ctx.Response.ContentType = HttpContextExtensions.PlainText;
                     if (JsVal.TryGetStringLenient(value, out var bodyStr))
                     {
                         await ctx.Response.WriteAsync(bodyStr);

@@ -274,6 +274,19 @@ public class TokenCheckUnavailableTests : IDisposable
         Assert.Equal((401, "Unauthorized", ""), await StreakFreezeBuy(OtherKey));
     }
 
+    [Theory]
+    [InlineData("filter", "\"other\"")]
+    [InlineData("filter", "{}")]
+    [InlineData("filter", "[\"follows\",\"replies\"]")]
+    [InlineData("user", "\"bob/other\"")]
+    public async Task AValidSessionDoesNotMakeAnyFilterOrUserValid(string field, string value)
+    {
+        PrivateApi.ValidationAccounts = names => Task.FromResult<JsonArray?>(Known(names.Single()));
+
+        var body = new JsonObject { ["code"] = Code(Key), [field] = JsonNode.Parse(value) };
+        Assert.Equal((400, "Invalid user or filter", ""), await Run(PrivateApi.Notifications, body));
+    }
+
     [Fact]
     public async Task AnUnknownAccountIsStillUnauthorized()
     {

@@ -38,13 +38,11 @@ public static class ServerErrors
         {
             // The Node app's error middleware sends a plain 500 "Server Error"
             // for anything thrown by handlers (including body-parser
-            // SyntaxErrors), so mirror that exactly.
+            // SyntaxErrors), so mirror that (as plain text).
             Console.Error.WriteLine($"Unhandled server error: {e}");
             if (!ctx.Response.HasStarted)
             {
-                ctx.Response.StatusCode = 500;
-                ctx.Response.ContentType = "text/html; charset=utf-8";
-                await ctx.Response.WriteAsync("Server Error");
+                await ctx.SendText(500, "Server Error");
             }
         }
     }

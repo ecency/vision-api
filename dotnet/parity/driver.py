@@ -429,6 +429,19 @@ KNOWN_DIVERGENCES = {
 # Covered by TokenCheckUnavailableTests instead.
 
 
+# How the template page and the 404 page of Routes.Fallback begin.
+PAGES = (
+    '<!DOCTYPE html>\n            <html lang="en">\n',
+    '<!DOCTYPE html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<title>Error</title>\n</head>\n<body>\n<pre>Cannot ',
+)
+
+
+def reference_type(r):
+    """The reference sends texts as text/html, this build as text/plain. The two pages are HTML in both."""
+    is_text = r["contentType"] == "text/html" and not r["body"].startswith(PAGES)
+    return "text/plain" if is_text else r["contentType"]
+
+
 def diff(a_name, b_name, loose_name=None):
     a = json.loads((HERE / f"run-{a_name}.json").read_text())
     b = json.loads((HERE / f"run-{b_name}.json").read_text())
@@ -449,7 +462,7 @@ def diff(a_name, b_name, loose_name=None):
             mismatches.append({"case": k, "kind": "missing", "a": bool(ra), "b": bool(rb)})
             continue
         if k in loose:
-            if ra["status"] != rb["status"] or ra["contentType"] != rb["contentType"]:
+            if ra["status"] != rb["status"] or reference_type(ra) != rb["contentType"]:
                 mismatches.append({"case": k, "kind": "loose-status",
                                    "a": [ra["status"], ra["contentType"]],
                                    "b": [rb["status"], rb["contentType"]]})
@@ -458,7 +471,7 @@ def diff(a_name, b_name, loose_name=None):
             mismatches.append({"case": k, "kind": "status", "a": ra["status"], "b": rb["status"],
                                "abody": ra["body"][:200], "bbody": rb["body"][:200]})
             continue
-        if ra["contentType"] != rb["contentType"]:
+        if reference_type(ra) != rb["contentType"]:
             mismatches.append({"case": k, "kind": "content-type",
                                "a": ra["contentType"], "b": rb["contentType"]})
             continue
