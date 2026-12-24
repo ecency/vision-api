@@ -113,8 +113,7 @@ public static partial class SsrRpc
         // without them is asked instead (see HiveRpcClient.CallMethod).
         // bridge.list_votes is deliberately absent: only the client-side votes
         // dialog reads it, and with no twin to fall back to, a node at the head of
-        // the pool that lacks it would answer every call with an RPC error,
-        // which neither fails over nor counts against the node.
+        // the pool that lacks it would cost every call a second request.
         new MethodPolicy("bridge", "get_ranked_posts_v2", 15_000, CallClass.Heavy, Fallback: "get_ranked_posts"),
         new MethodPolicy("bridge", "get_account_posts_v2", 30_000, CallClass.Heavy, Fallback: "get_account_posts"),
         new MethodPolicy("bridge", "get_discussion_v2", 30_000, CallClass.Heavy, Fallback: "get_discussion"),

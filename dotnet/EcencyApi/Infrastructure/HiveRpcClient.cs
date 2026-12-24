@@ -10,8 +10,12 @@ namespace EcencyApi.Infrastructure;
 /// (shared with the Hive-Engine client); this class adds the Hive call
 /// semantics:
 ///
-///  - RPC-level errors (JSON error field) surface immediately without failover
-///    (dhive semantics — an application error, not an unhealthy node).
+///  - An RPC-level error (JSON error field) about the request surfaces
+///    immediately without failover (dhive semantics: every node would say the
+///    same). One in which the node says that its own backend failed, or that it
+///    does not serve the method, asks the next node (see RpcErrorKind). A call
+///    can therefore reach several nodes, as it does after a timeout: this client
+///    is for reads, not for broadcasts.
 ///  - Overload statuses (429/502/503/504) advance to the next node immediately
 ///    instead of burning a same-node retry.
 ///  - Only one node parked for a 429 is asked per call (the one whose park
@@ -157,7 +161,10 @@ public sealed class HiveRpcClient
 
     public sealed class RpcException : Exception
     {
-        public RpcException(string message) : base(message) { }
+        /// <summary>The JSON-RPC error code, when the error carried one.</summary>
+        public double? Code { get; }
+
+        public RpcException(string message, double? code = null) : base(message) { Code = code; }
     }
 
     private static long NowMs => Environment.TickCount64;
@@ -267,8 +274,72 @@ public sealed class HiveRpcClient
         var named = message[UnknownMethodPrefix.Length..].Trim();
         var bare = qualifiedMethod[(qualifiedMethod.LastIndexOf('.') + 1)..];
         // hivemind names it `<api>_api<method>`: bridge.get_post_v2 is
-        // bridge_apiget_post_v2.
-        return named.EndsWith("_api" + bare, StringComparison.Ordinal);
+        // bridge_apiget_post_v2. Some versions name it as it was asked for.
+        return named.EndsWith("_api" + bare, StringComparison.Ordinal) || named == qualifiedMethod;
+    }
+
+    /// <summary>What a JSON-RPC error says about the node that sent it.</summary>
+    internal enum RpcErrorKind
+    {
+        /// <summary>The request was answered (a post that does not exist, a bad
+        /// argument): every node would say the same.</summary>
+        Request,
+
+        /// <summary>The node could not get an answer from its own backend. Sent
+        /// under HTTP 200 and at once, so nothing else tells it from a healthy
+        /// and very quick node.</summary>
+        NodeFault,
+
+        /// <summary>The node does not serve this API or method. Its software,
+        /// not its health: it stays in place for every other method.</summary>
+        NotServed,
+    }
+
+    // The texts below are fixed and start the message; request params are only
+    // ever echoed after them, so a request cannot choose its own kind.
+
+    // hived's plugin registry and its redirect to hivemind, and a gateway without
+    // a route for the method.
+    private static readonly string[] NotServedPrefixes =
+    {
+        "Assert Exception:api_itr != data._registered_apis.end(): Could not find API ",
+        "Assert Exception:method_itr != api_itr->second.end(): Could not find method ",
+        "Assert Exception:false: Supported by hivemind",
+        "Unable to map request to endpoint",
+    };
+
+    // A gateway that could not reach or read its backend. It says so under codes
+    // that otherwise mean a malformed request.
+    private static readonly string[] NodeFaultPrefixes =
+    {
+        "Unable to parse endpoint data",
+        "Unable to send request to endpoint",
+        "Received an invalid response from the endpoint",
+    };
+
+    // `<exception>:` starts what hived says of a request it refused, under any
+    // code: -32000 for a param of the wrong type, -32003 for a failed assert.
+    private static readonly string[] RequestPrefixes =
+    {
+        "Assert Exception:", "Bad Cast:", "Parse Error:", "Invalid Argument:", "Out of Range:", "Key Not Found:",
+    };
+
+    internal static RpcErrorKind KindOf(RpcException e, string method)
+    {
+        bool Starts(string[] prefixes) =>
+            prefixes.Any(p => e.Message.StartsWith(p, StringComparison.Ordinal));
+
+        if (e.Code == -32601 || IsUnknownMethod(e.Message, method) || Starts(NotServedPrefixes)) return RpcErrorKind.NotServed;
+        if (Starts(NodeFaultPrefixes)) return RpcErrorKind.NodeFault;
+        if (Starts(RequestPrefixes)) return RpcErrorKind.Request;
+        return e.Code switch
+        {
+            // Internal error, and the range reserved for errors of the server.
+            -32603 or (>= -32099 and <= -32000) => RpcErrorKind.NodeFault,
+            // The jussi gateway: request timeout, response timeout, bad upstream response.
+            1000 or 1050 or 1100 => RpcErrorKind.NodeFault,
+            _ => RpcErrorKind.Request,
+        };
     }
 
     private bool Lacks(int nodeIndex, string family)
@@ -315,6 +386,24 @@ public sealed class HiveRpcClient
         // A node left out of the ordering is parked for failing: part of the
         // pool is down, so this call cannot be "only throttled".
         if (ordered.Count < _nodes.Length) sawOtherFailure = true;
+
+        // Backend failures count against their nodes once another node answered
+        // this request, not before: an error that every node gives alike is about
+        // the request, and must not park a pool that serves all the others.
+        var answered = false;
+        var faulted = new List<(int Node, double ElapsedMs)>();
+        void RecordFaults()
+        {
+            if (!answered) return;
+            foreach (var (n, ms) in faulted) _health.RecordFailure(n, ms, callClass);
+            faulted.Clear();
+        }
+        void RecordAnswer(int n, double ms)
+        {
+            _health.RecordSuccess(n, ms, callClass);
+            answered = true;
+            RecordFaults();
+        }
 
         // Every node in order, skipping the ones parked for a 429 at the moment
         // they come up (the ordering is a snapshot; another call may have parked
@@ -393,7 +482,7 @@ public sealed class HiveRpcClient
                     }
                     // The node is healthy either way — record the success before
                     // deciding whether its answer is the one we wanted.
-                    _health.RecordSuccess(nodeIndex, NowMs - started, callClass);
+                    RecordAnswer(nodeIndex, NowMs - started);
                     if (preferResult != null && !preferResult(result))
                     {
                         // Keep the first such answer as the floor and try the next
@@ -410,11 +499,24 @@ public sealed class HiveRpcClient
                     }
                     return result;
                 }
+                catch (RpcException e) when (KindOf(e, method) is var kind && kind != RpcErrorKind.Request)
+                {
+                    // Kept as the call's error: when no node does better, the
+                    // caller gets what a node said, as for any other RPC error.
+                    lastError = e;
+                    sawOtherFailure = true;
+                    if (kind == RpcErrorKind.NodeFault)
+                    {
+                        faulted.Add((nodeIndex, NowMs - started));
+                        RecordFaults();
+                    }
+                    break; // the node would say the same again
+                }
                 catch (RpcException)
                 {
                     // The node answered; the error is the application's. No
                     // failover (dhive semantics), and no failure mark.
-                    _health.RecordSuccess(nodeIndex, NowMs - started, callClass);
+                    RecordAnswer(nodeIndex, NowMs - started);
                     // ...but if we only came to this node to improve on an answer we
                     // already hold, its error belongs to the optional probe, not to
                     // the caller's request. Rethrowing here would fail a call that
@@ -473,7 +575,7 @@ public sealed class HiveRpcClient
                 $"every RPC node is rate-limiting {method}", (int)Math.Min(int.MaxValue, wait));
         }
 
-        // Every node exhausted — surface the last transport error (dhive throws
+        // Every node exhausted: surface the last node's error (dhive throws
         // after cycling the whole list).
         throw lastError ?? new InvalidOperationException("no RPC nodes configured");
     }
@@ -496,7 +598,7 @@ public sealed class HiveRpcClient
     }
 
     /// <summary>A node is unhealthy/unreachable; try the next one. Distinct from
-    /// RpcException (a real RPC-level error that must not fail over).</summary>
+    /// RpcException (an error the node put into a JSON-RPC answer).</summary>
     /// <summary>
     /// The call failed because the node pool did: the last node tried timed
     /// out, was unreachable, answered an HTTP error or an unusable body. Not a
@@ -666,8 +768,9 @@ public sealed class HiveRpcClient
             {
                 // The node's own error, whatever its shape: a string message, or
                 // the error as JSON when there is none (or it is not a string).
-                var message = error is JsonObject eo ? JsVal.AsString(eo["message"]) : null;
-                throw new RpcException(message ?? error.ToJsonString());
+                var fields = error as JsonObject;
+                var message = JsVal.AsString(fields?["message"]);
+                throw new RpcException(message ?? error.ToJsonString(), JsVal.AsNumber(fields?["code"]));
             }
 
             // An object with neither an error nor a result is not an answer
