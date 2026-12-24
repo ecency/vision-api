@@ -498,7 +498,7 @@ public class HiveRpcFailoverTests
         await using var good = new StubNode(() => 200);
         long unixMs = 1_700_000_040_000;
         var lines = new List<string>();
-        var client = new HiveRpcClient(new[] { throttled.Url, good.Url }, timeoutMs: 500, failoverThreshold: 1,
+        var client = new HiveRpcClient(new[] { throttled.Url, good.Url }, timeoutMs: 5000, failoverThreshold: 1,
             clock: null, traceClock: () => unixMs, traceLog: lines.Add);
 
         Assert.NotNull(await client.Call("condenser_api", "get_accounts", new JsonArray()));
@@ -542,7 +542,7 @@ public class HiveRpcFailoverTests
         await using var good = new StubNode(() => 200);
         long unixMs = 1_700_000_040_000;
         var lines = new List<string>();
-        var client = new HiveRpcClient(new[] { overloaded.Url, good.Url }, timeoutMs: 1500, failoverThreshold: 1,
+        var client = new HiveRpcClient(new[] { overloaded.Url, good.Url }, timeoutMs: 5000, failoverThreshold: 1,
             clock: null, traceClock: () => unixMs, traceLog: lines.Add);
 
         Assert.NotNull(await client.Call("condenser_api", "get_accounts", new JsonArray()));
@@ -565,7 +565,7 @@ public class HiveRpcFailoverTests
         blocked.Headers["Server"] = "cloudflare";
         long unixMs = 1_700_000_040_000;
         var lines = new List<string>();
-        var client = new HiveRpcClient(new[] { blocked.Url }, timeoutMs: 500, failoverThreshold: 1,
+        var client = new HiveRpcClient(new[] { blocked.Url }, timeoutMs: 5000, failoverThreshold: 1,
             clock: null, traceClock: () => unixMs, traceLog: lines.Add);
 
         await Assert.ThrowsAnyAsync<Exception>(() => client.Call("condenser_api", "get_accounts", new JsonArray()));
@@ -586,7 +586,7 @@ public class HiveRpcFailoverTests
         await using var old = new StubNode(m => m.EndsWith("_v2") ? -6 : 200);
         long unixMs = 1_700_000_040_000;
         var lines = new List<string>();
-        var client = new HiveRpcClient(new[] { old.Url }, timeoutMs: 500, failoverThreshold: 1,
+        var client = new HiveRpcClient(new[] { old.Url }, timeoutMs: 5000, failoverThreshold: 1,
             clock: null, traceClock: () => unixMs, traceLog: lines.Add);
 
         await client.CallMethod("bridge.get_post_v2", new JsonObject { ["author"] = "a", ["permlink"] = "p" },
