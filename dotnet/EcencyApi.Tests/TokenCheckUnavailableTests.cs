@@ -18,11 +18,11 @@ namespace EcencyApi.Tests;
 [Collection("session-token")]
 public class TokenCheckUnavailableTests : IDisposable
 {
-    private static readonly ECPrivKey Key = HiveCrypto.FromLogin("alice", "test-password");
+    internal static readonly ECPrivKey Key = HiveCrypto.FromLogin("alice", "test-password");
     private static readonly string Pub = HiveCrypto.PublicKeyFromLogin("alice", "test-password");
     private static readonly ECPrivKey HsKey = HiveCrypto.FromLogin("hivesigner", "test-password");
     private static readonly string HsPub = HiveCrypto.PublicKeyFromLogin("hivesigner", "test-password");
-    private static readonly ECPrivKey OtherKey = HiveCrypto.FromLogin("mallory", "test-password");
+    internal static readonly ECPrivKey OtherKey = HiveCrypto.FromLogin("mallory", "test-password");
 
     public TokenCheckUnavailableTests() => PrivateApi.ResetHivesignerCache();
 
@@ -38,10 +38,10 @@ public class TokenCheckUnavailableTests : IDisposable
         ["posting"] = new JsonObject { ["key_auths"] = new JsonArray(new JsonArray(pub, 1)) },
     };
 
-    private static JsonArray Known(string? name) =>
+    internal static JsonArray Known(string? name) =>
         new(Account(name!, name == "hivesigner" ? HsPub : Pub));
 
-    private static string Code(ECPrivKey key, string author = "alice")
+    internal static string Code(ECPrivKey key, string author = "alice")
     {
         var message = new JsonObject
         {

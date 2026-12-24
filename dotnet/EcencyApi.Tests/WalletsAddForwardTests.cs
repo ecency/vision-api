@@ -18,6 +18,7 @@ public class WalletsAddForwardTests : IDisposable
     private readonly HttpListener _upstream = new();
     private readonly Func<string> _authBefore = ApiClient.AuthSource;
     private readonly Func<string> _addrBefore = ApiClient.AddrSource;
+    private readonly Func<IEnumerable<string?>, Task<JsonArray?>> _accountsBefore = PrivateApi.ValidationAccounts;
     private readonly Task<JsonNode?> _received;
 
     public WalletsAddForwardTests()
@@ -30,6 +31,7 @@ public class WalletsAddForwardTests : IDisposable
         _upstream.Start();
         ApiClient.AddrSource = () => $"http://127.0.0.1:{port}";
         ApiClient.AuthSource = () => Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"User-Agent":"test"}"""));
+        PrivateApi.ValidationAccounts = _ => Task.FromResult<JsonArray?>(new JsonArray()); // no such account yet
         _received = Receive();
     }
 
@@ -37,6 +39,7 @@ public class WalletsAddForwardTests : IDisposable
     {
         ApiClient.AuthSource = _authBefore;
         ApiClient.AddrSource = _addrBefore;
+        PrivateApi.ValidationAccounts = _accountsBefore;
         _upstream.Close();
     }
 
