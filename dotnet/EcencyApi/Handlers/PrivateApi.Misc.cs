@@ -183,14 +183,19 @@ public static partial class PrivateApi
             ctx);
     }
 
+    /// <summary>Signed-code validation, replaceable for tests (no chain RPC).</summary>
+    internal static Func<JsonObject, Task<string?>> ReportValidateCode = ValidateCode;
+
+    /// <summary>The upstream call of a report; replaceable so tests can observe it.</summary>
+    internal static Func<string, HttpMethod, JsonNode?, Task<UpstreamResponse>> ReportUpstream =
+        (endpoint, method, payload) => ApiClient.ApiRequest(endpoint, method, null, payload);
+
     public static async Task Report(HttpContext ctx)
     {
         var body = await ctx.ReadBody();
         var type = body.Field("type");
         var author = body.Field("author");
         var permlink = body.Field("permlink");
-        var reporter = body.Field("reporter");
-        var notes = body.Field("notes");
 
         if (!JsJson.IsTruthy(type) || !JsJson.IsTruthy(author))
         {
@@ -221,13 +226,11 @@ public static partial class PrivateApi
         {
             data["permlink"] = permlink!.DeepClone();
         }
-        data["reporter"] = JsJson.IsTruthy(reporter) ? reporter!.DeepClone() : (JsonNode)"anonymous";
-        if (JsJson.IsTruthy(notes))
-        {
-            data["notes"] = notes!.DeepClone();
-        }
+        // Only the signed code says who reports; the body's "reporter" is unchecked.
+        var reporter = await ReportValidateCode(body);
+        data["reporter"] = string.IsNullOrEmpty(reporter) ? "anonymous" : reporter;
 
-        await Upstream.Pipe(ApiClient.ApiRequest("report", HttpMethod.Post, null, data), ctx);
+        await Upstream.Pipe(ReportUpstream("report", HttpMethod.Post, data), ctx);
     }
 
     /// <summary>
