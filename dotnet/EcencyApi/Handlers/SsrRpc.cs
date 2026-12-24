@@ -379,15 +379,15 @@ public static partial class SsrRpc
             Interlocked.Increment(ref counter.RateLimited);
             return new Resolution(Outcome.RateLimited, Array.Empty<byte>(), e.Message, e.RetryAfterMs);
         }
-        catch (HiveRpcClient.RpcException e)
-        {
-            Interlocked.Increment(ref counter.Error);
-            return new Resolution(Outcome.RpcError, Array.Empty<byte>(), e.Message);
-        }
         catch (Exception e) when (HiveRpcClient.IsNodeFailure(e))
         {
             Interlocked.Increment(ref counter.Error);
             return new Resolution(Outcome.Upstream, Array.Empty<byte>(), e.Message);
+        }
+        catch (HiveRpcClient.RpcException e)
+        {
+            Interlocked.Increment(ref counter.Error);
+            return new Resolution(Outcome.RpcError, Array.Empty<byte>(), e.Message);
         }
         catch (Exception e)
         {

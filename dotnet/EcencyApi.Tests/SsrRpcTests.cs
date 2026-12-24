@@ -391,6 +391,21 @@ public class SsrRpcTests
         Assert.True(r.Outcome == SsrRpc.Outcome.RpcError, $"{r.Outcome}: {r.Error}");
     }
 
+    [Theory]
+    [InlineData(503)]
+    [InlineData(404)]
+    public async Task A_gateways_error_under_an_HTTP_status_is_still_an_upstream_failure(int status)
+    {
+        await using var stub = new RpcStub
+        {
+            Status = status,
+            RawBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32603,\"message\":\"Internal Error\"}}",
+        };
+        Use(stub);
+        var r = await SsrRpc.Resolve(Post, P("e", "gateway" + status));
+        Assert.Equal((SsrRpc.Outcome.Upstream, "Internal Error"), (r.Outcome, r.Error));
+    }
+
     [Fact]
     public async Task A_node_that_stalls_mid_body_is_an_upstream_timeout()
     {

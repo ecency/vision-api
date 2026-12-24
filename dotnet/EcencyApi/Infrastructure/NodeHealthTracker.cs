@@ -176,6 +176,12 @@ public sealed class NodeHealthTracker
         }
     }
 
+    /// <summary>How often the node answered so far; see <see cref="RecordFailure"/>.</summary>
+    public long SuccessesOf(int nodeIndex)
+    {
+        lock (_lock) return _health[nodeIndex].Successes;
+    }
+
     /// <param name="timedOut">The attempt ran into the client's per-node timeout.
     /// That IS a latency sample whatever the timeout is set to; the floor below
     /// only tells instant refusals (a down node is not "slow") from slow 5xx.</param>
@@ -184,7 +190,11 @@ public sealed class NodeHealthTracker
     /// add another timeout and lengthen the park.</returns>
     /// <param name="callClass">Which latency profile the sample belongs to. The
     /// failure itself is node-wide health either way.</param>
-    public bool RecordFailure(int nodeIndex, double elapsedMs, CallClass callClass, bool timedOut = false)
+    /// <param name="successesThen">For a failure recorded later than it was seen: what
+    /// <see cref="SuccessesOf"/> said then. A node that answered since has recovered, so
+    /// the failure counts in its failure rate only.</param>
+    public bool RecordFailure(int nodeIndex, double elapsedMs, CallClass callClass, bool timedOut = false,
+        long? successesThen = null)
     {
         lock (_lock)
         {
@@ -194,6 +204,7 @@ public sealed class NodeHealthTracker
             h.Failures++;
             if (timedOut) h.Timeouts++;
             h.FailureRate = h.FailureRate * (1 - FailureRateAlpha) + FailureRateAlpha;
+            if (h.Successes > successesThen) return false;
             h.ConsecutiveFailures++;
             h.ConsecutiveHardFailures++;
             h.LastFailureAtMs = now;

@@ -164,8 +164,7 @@ public sealed class HiveRpcClient
         /// <summary>The JSON-RPC error code, when the error carried one.</summary>
         public double? Code { get; }
 
-        /// <summary>The HTTP status and limiter headers of an error that came under one,
-        /// for the node trace.</summary>
+        /// <summary>The HTTP status and limiter headers of an error that came under one.</summary>
         internal int? StatusCode { get; init; }
         internal string? LimitHeaders { get; init; }
 
@@ -397,11 +396,11 @@ public sealed class HiveRpcClient
         // this request, not before: an error that every node gives alike is about
         // the request, and must not park a pool that serves all the others.
         var answered = false;
-        var faulted = new List<(int Node, double ElapsedMs)>();
+        var faulted = new List<(int Node, double ElapsedMs, long SuccessesThen)>();
         void RecordFaults()
         {
             if (!answered) return;
-            foreach (var (n, ms) in faulted) _health.RecordFailure(n, ms, callClass);
+            foreach (var (n, ms, then) in faulted) _health.RecordFailure(n, ms, callClass, successesThen: then);
             faulted.Clear();
         }
         void RecordAnswer(int n, double ms)
@@ -517,7 +516,7 @@ public sealed class HiveRpcClient
                     if (kind == RpcErrorKind.NodeFault)
                     {
                         sawOtherFailure = true;
-                        faulted.Add((nodeIndex, NowMs - started));
+                        faulted.Add((nodeIndex, NowMs - started, _health.SuccessesOf(nodeIndex)));
                         RecordFaults();
                     }
                     break; // the node would say the same again
@@ -611,10 +610,12 @@ public sealed class HiveRpcClient
     /// RpcException (an error the node put into a JSON-RPC answer).</summary>
     /// <summary>
     /// The call failed because the node pool did: the last node tried timed
-    /// out, was unreachable, answered an HTTP error or an unusable body. Not a
-    /// fault of the caller's process (a config error, an unexpected exception).
+    /// out, was unreachable, answered an HTTP error (also one with a JSON-RPC error
+    /// in it) or an unusable body. Not a fault of the caller's process (a config
+    /// error, an unexpected exception).
     /// </summary>
-    public static bool IsNodeFailure(Exception e) => e is NodeUnavailableException;
+    public static bool IsNodeFailure(Exception e) =>
+        e is NodeUnavailableException or RpcException { StatusCode: not null };
 
     private sealed class NodeUnavailableException : Exception
     {

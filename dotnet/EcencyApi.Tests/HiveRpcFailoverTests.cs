@@ -1264,6 +1264,26 @@ public class HiveRpcFailoverTests
     }
 
     [Fact]
+    public async Task ANodeThatAnsweredSinceItsFault_IsNotMarkedByTheOlderFault()
+    {
+        // The fault counts once the next node answered; meanwhile the node may be well again.
+        var asked = 0;
+        using var secondMayAnswer = new ManualResetEventSlim();
+        await using var recovered = new StubNode(() => Interlocked.Increment(ref asked) == 1 ? -7 : 200);
+        await using var slow = new StubNode(() => { secondMayAnswer.Wait(5000); return 200; });
+        var client = new HiveRpcClient(new[] { recovered.Url, slow.Url }, timeoutMs: 5000);
+
+        var first = GetAccounts(client);
+        while (slow.Hits == 0) await Task.Delay(5);
+        Assert.NotNull(await GetAccounts(client));
+        secondMayAnswer.Set();
+        Assert.NotNull(await first);
+
+        Assert.Equal(1, Stat(client, 0, "failures"));
+        Assert.Equal(0, client.HealthSnapshot()[0]!["consecutive_failures"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task AnyOtherErrorUnderAnHttpStatus_IsStillTheNodeFailing()
     {
         await using var refusing = new StubNode(() => -7) { RpcError = (-32602, "Invalid parameters"), RpcErrorStatus = 500 };
