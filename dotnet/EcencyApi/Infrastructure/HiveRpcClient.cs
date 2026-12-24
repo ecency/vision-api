@@ -164,6 +164,11 @@ public sealed class HiveRpcClient
         /// <summary>The JSON-RPC error code, when the error carried one.</summary>
         public double? Code { get; }
 
+        /// <summary>The HTTP status and limiter headers of an error that came under one,
+        /// for the node trace.</summary>
+        internal int? StatusCode { get; init; }
+        internal string? LimitHeaders { get; init; }
+
         public RpcException(string message, double? code = null) : base(message) { Code = code; }
     }
 
@@ -663,7 +668,8 @@ public sealed class HiveRpcClient
 
     // Every upstream request goes through here, so the trace sees each one,
     // including failovers, same-node retries, the v1 fallback and the extra
-    // requests a preference makes. The node's own error is an answer.
+    // requests a preference makes. The node's own error is an answer, unless it came
+    // under an HTTP error status.
     private async Task<JsonNode?> TracedCallNode(int nodeIndex, string body, string method)
     {
         var sentAt = _traceClock();
@@ -676,17 +682,21 @@ public sealed class HiveRpcClient
             Trace.Record(nodeIndex, sentAt, NodeTrace.Outcome.Answered, latencyMs: Elapsed(), inFlight: inFlight);
             return result;
         }
-        catch (RpcException)
+        catch (RpcException e) when (e.StatusCode == null)
         {
             Trace.Record(nodeIndex, sentAt, NodeTrace.Outcome.Answered, latencyMs: Elapsed(), inFlight: inFlight);
+            throw;
+        }
+        catch (RpcException e)
+        {
+            Trace.Record(nodeIndex, sentAt, OutcomeOf(e.StatusCode), inFlight: inFlight, headers: e.LimitHeaders);
             throw;
         }
         catch (NodeUnavailableException e)
         {
             var outcome = e.IsRateLimit ? NodeTrace.Outcome.RateLimited
                 : e.IsTimeout ? NodeTrace.Outcome.Timeout
-                : e.StatusCode >= 500 ? NodeTrace.Outcome.ServerError
-                : NodeTrace.Outcome.Failed;
+                : OutcomeOf(e.StatusCode);
             Trace.Record(nodeIndex, sentAt, outcome, e.RetryAfterMs, inFlight: inFlight, headers: e.LimitHeaders);
             throw;
         }
@@ -708,6 +718,9 @@ public sealed class HiveRpcClient
         }
     }
 
+    private static NodeTrace.Outcome OutcomeOf(int? status) =>
+        status >= 500 ? NodeTrace.Outcome.ServerError : NodeTrace.Outcome.Failed;
+
     /// <summary>What a gateway says of itself in the body of an HTTP error: that it has
     /// no route for the method, or could not reach its backend. Null for anything else,
     /// which leaves the status to speak for the node.</summary>
@@ -717,7 +730,12 @@ public sealed class HiveRpcClient
         {
             var error = (JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject)?["error"] as JsonObject;
             if (JsVal.AsString(error?["message"]) is not { } message) return null;
-            var said = new RpcException(message, JsVal.AsNumber(error!["code"]));
+            var status = (int)resp.StatusCode;
+            var said = new RpcException(message, JsVal.AsNumber(error!["code"]))
+            {
+                StatusCode = status,
+                LimitHeaders = LimitHeadersOf(resp, status),
+            };
             return KindOf(said, method) == RpcErrorKind.Request ? null : said;
         }
         catch (Exception)

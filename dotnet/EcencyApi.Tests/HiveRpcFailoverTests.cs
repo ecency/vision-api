@@ -530,16 +530,19 @@ public class HiveRpcFailoverTests
         Assert.Contains(" fail=- ", line);
     }
 
-    [Fact]
-    public async Task TheNodeTrace_KeepsA5xxApart_WithTheLimitersHeaders()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Upstream backend returned an error.")] // a gateway's word on its backend
+    public async Task TheNodeTrace_KeepsA5xxApart_WithTheLimitersHeaders(string? says)
     {
-        await using var overloaded = new StubNode(() => 503);
+        await using var overloaded = says == null ? new StubNode(() => 503)
+            : new StubNode(() => -7) { RpcError = (-32603, says), RpcErrorStatus = 503 };
         overloaded.Headers["Server"] = "nginx";
         overloaded.Headers["X-RateLimit-Limit"] = "10";
         await using var good = new StubNode(() => 200);
         long unixMs = 1_700_000_040_000;
         var lines = new List<string>();
-        var client = new HiveRpcClient(new[] { overloaded.Url, good.Url }, timeoutMs: 500, failoverThreshold: 1,
+        var client = new HiveRpcClient(new[] { overloaded.Url, good.Url }, timeoutMs: 1500, failoverThreshold: 1,
             clock: null, traceClock: () => unixMs, traceLog: lines.Add);
 
         Assert.NotNull(await client.Call("condenser_api", "get_accounts", new JsonArray()));
