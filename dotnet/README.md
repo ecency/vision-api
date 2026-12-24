@@ -77,7 +77,11 @@ failover with a health tracker adopted from the vision-web SDK's
   failover, as in dhive: every node would say the same. One in which the node
   says that its own backend failed is a node failure and asks the next node; one
   that says the node does not serve the method asks the next node and leaves its
-  health alone. When no node does better, the caller gets that error.
+  health alone. Both are read also under an HTTP error status, which is how a
+  gateway sends its own. When every node says so, the caller gets that error;
+  otherwise it gets the last node's failure.
+- **"No such account" takes two nodes** where a decision hangs on it
+  (`FindAccounts`: token checks, wallets): one node alone may be behind.
 - **Result shape is validated** by the typed helpers (`get_accounts` must be an
   array, `get_dynamic_global_properties` an object): a 200 with no usable
   result is a node failure and fails over.

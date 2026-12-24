@@ -219,7 +219,7 @@ public sealed class HiveRpcClient
             ["method"] = "call",
             ["params"] = new JsonArray(api, method, @params),
         };
-        return Send(request, method, validateResult, preferResult, callClass);
+        return Send(request, $"{api}.{method}", validateResult, preferResult, callClass);
     }
 
     /// <summary>
@@ -367,6 +367,7 @@ public sealed class HiveRpcClient
         // (JSON.stringify semantics) instead of throwing in the writer.
         var body = JsJson.Stringify(request);
         var fallbackBody = fallbackRequest is null ? null : JsJson.Stringify(fallbackRequest);
+        var fallbackMethod = fallbackRequest?["method"]!.GetValue<string>();
 
         Exception? lastError = null;
         JsonNode? unpreferred = null;
@@ -451,15 +452,18 @@ public sealed class HiveRpcClient
                 }
                 if (isProbe) probeSent = true;
                 var started = NowMs;
+                // The one of the twins this node was asked last: its error names that one.
+                var asked = method;
                 try
                 {
                     var useFallback = fallbackBody != null && Lacks(nodeIndex, family!);
+                    if (useFallback) asked = fallbackMethod!;
                     JsonNode? result;
                     try
                     {
-                        result = await TracedCallNode(nodeIndex, useFallback ? fallbackBody! : body);
+                        result = await TracedCallNode(nodeIndex, useFallback ? fallbackBody! : body, asked);
                     }
-                    catch (RpcException e) when (fallbackBody != null && !useFallback && IsUnknownMethod(e.Message, method))
+                    catch (RpcException e) when (fallbackBody != null && !useFallback && KindOf(e, method) == RpcErrorKind.NotServed)
                     {
                         // The node is up, it just predates the method: same node,
                         // older method, and remember it. Not a failure, not a failover.
@@ -470,7 +474,8 @@ public sealed class HiveRpcClient
                         // Rank the node on the v1 answer it will give from now on,
                         // not on the probe that does not recur within the TTL.
                         started = NowMs;
-                        result = await TracedCallNode(nodeIndex, fallbackBody);
+                        asked = fallbackMethod!;
+                        result = await TracedCallNode(nodeIndex, fallbackBody, asked);
                     }
                     if (validateResult != null && !validateResult(result))
                     {
@@ -499,14 +504,14 @@ public sealed class HiveRpcClient
                     }
                     return result;
                 }
-                catch (RpcException e) when (KindOf(e, method) is var kind && kind != RpcErrorKind.Request)
+                catch (RpcException e) when (KindOf(e, asked) is var kind && kind != RpcErrorKind.Request)
                 {
-                    // Kept as the call's error: when no node does better, the
-                    // caller gets what a node said, as for any other RPC error.
+                    // Kept as the call's error: when every node says so, the
+                    // caller gets what the last one said.
                     lastError = e;
-                    sawOtherFailure = true;
                     if (kind == RpcErrorKind.NodeFault)
                     {
+                        sawOtherFailure = true;
                         faulted.Add((nodeIndex, NowMs - started));
                         RecordFaults();
                     }
@@ -659,7 +664,7 @@ public sealed class HiveRpcClient
     // Every upstream request goes through here, so the trace sees each one,
     // including failovers, same-node retries, the v1 fallback and the extra
     // requests a preference makes. The node's own error is an answer.
-    private async Task<JsonNode?> TracedCallNode(int nodeIndex, string body)
+    private async Task<JsonNode?> TracedCallNode(int nodeIndex, string body, string method)
     {
         var sentAt = _traceClock();
         var inFlight = Interlocked.Increment(ref _inFlight[nodeIndex]);
@@ -667,7 +672,7 @@ public sealed class HiveRpcClient
         int Elapsed() => (int)Math.Min(int.MaxValue, Environment.TickCount64 - started);
         try
         {
-            var result = await CallNode(_nodes[nodeIndex], body);
+            var result = await CallNode(_nodes[nodeIndex], body, method);
             Trace.Record(nodeIndex, sentAt, NodeTrace.Outcome.Answered, latencyMs: Elapsed(), inFlight: inFlight);
             return result;
         }
@@ -703,7 +708,25 @@ public sealed class HiveRpcClient
         }
     }
 
-    private async Task<JsonNode?> CallNode(string node, string body)
+    /// <summary>What a gateway says of itself in the body of an HTTP error: that it has
+    /// no route for the method, or could not reach its backend. Null for anything else,
+    /// which leaves the status to speak for the node.</summary>
+    private static async Task<RpcException?> GatewayError(HttpResponseMessage resp, string method, CancellationToken ct)
+    {
+        try
+        {
+            var error = (JsonNode.Parse(await resp.Content.ReadAsStringAsync(ct)) as JsonObject)?["error"] as JsonObject;
+            if (JsVal.AsString(error?["message"]) is not { } message) return null;
+            var said = new RpcException(message, JsVal.AsNumber(error!["code"]));
+            return KindOf(said, method) == RpcErrorKind.Request ? null : said;
+        }
+        catch (Exception)
+        {
+            return null; // a proxy's error page, or no readable body at all
+        }
+    }
+
+    private async Task<JsonNode?> CallNode(string node, string body, string method)
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, node)
         {
@@ -730,6 +753,7 @@ public sealed class HiveRpcClient
             if (!resp.IsSuccessStatusCode)
             {
                 var status = (int)resp.StatusCode;
+                if (status != 429 && await GatewayError(resp, method, cts.Token) is { } said) throw said;
                 var retryAfter = status == 429
                     ? NodeHealthTracker.ParseRetryAfterMs(resp.Headers.TryGetValues("Retry-After", out var vals)
                         ? vals.FirstOrDefault()
@@ -791,6 +815,42 @@ public sealed class HiveRpcClient
 
     public async Task<JsonArray?> GetAccounts(IEnumerable<string?> names)
     {
+        // A second node is asked for metadata the first one left out. One that does not
+        // know the account (it is behind, or the account is new) has nothing to add.
+        var found = false;
+        return await Accounts(names, result =>
+        {
+            found |= HasAnyAccount(result);
+            return HasAnyAccountMetadata(result) && (HasAnyAccount(result) || !found);
+        });
+    }
+
+    /// <summary>
+    /// The accounts, for a decision that hangs on whether one exists: "no such account"
+    /// takes the word of two nodes, since one alone may be behind. Fails when only one
+    /// of several could be asked. Not for account metadata, which may be missing.
+    /// </summary>
+    public async Task<JsonArray?> FindAccounts(IEnumerable<string?> names)
+    {
+        var answers = 0;
+        var accounts = await Accounts(names, result =>
+        {
+            answers++;
+            return HasAnyAccount(result);
+        });
+        if (!HasAnyAccount(accounts) && answers < Math.Min(2, _nodes.Length))
+        {
+            throw new NodeUnavailableException("only one RPC node answered that there is no such account",
+                advanceImmediately: false);
+        }
+        return accounts;
+    }
+
+    private static bool HasAnyAccount(JsonNode? result) =>
+        result is JsonArray accounts && accounts.Any(account => account is JsonObject);
+
+    private async Task<JsonArray?> Accounts(IEnumerable<string?> names, Func<JsonNode?, bool> preferResult)
+    {
         var nameArr = new JsonArray();
         foreach (var n in names)
         {
@@ -801,7 +861,7 @@ public sealed class HiveRpcClient
         }
         var result = await Call("condenser_api", "get_accounts", new JsonArray(nameArr),
             IsAccountArray,
-            HasAnyAccountMetadata);
+            preferResult);
         return result as JsonArray;
     }
 

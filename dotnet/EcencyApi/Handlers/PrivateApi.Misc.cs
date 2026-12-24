@@ -478,13 +478,19 @@ public static partial class PrivateApi
             await ctx.SendJson(406, new JsonObject { ["code"] = 16, ["message"] = "Not a valid username" });
             return;
         }
-        if (!await MayAddWallets(body, username))
+        var loggedIn = await ValidateCode(body) == username;
+        if (!loggedIn && !await IsSignUp(username))
         {
-            await ctx.SendText(401, "Unauthorized");
+            await ctx.SendJson(401, new JsonObject
+            {
+                ["code"] = 401, ["message"] = "Log in to this account to add a wallet to it",
+            });
             return;
         }
         var data = new JsonObject();
         MiscCopyIfPresent(data, body, "username", "token", "address", "meta", "status", "proof");
+        // The service reads the chain once more, and later: it is told what was checked here.
+        data["logged_in"] = loggedIn;
         // The service may look the wallet up on its chain before it answers.
         await Upstream.Pipe(ApiClient.ApiRequest("wallet", HttpMethod.Post, null, data, null, 30000), ctx);
     }
@@ -495,9 +501,8 @@ public static partial class PrivateApi
     /// again after its account appeared; the service then answers from the stored row
     /// and writes nothing, so a name that has a row is passed on too.
     /// </summary>
-    private static async Task<bool> MayAddWallets(JsonObject body, string username) =>
-        await ValidateCode(body) == username
-        || (await ReadValidationAccounts(username)).All(account => account is null)
+    private static async Task<bool> IsSignUp(string username) =>
+        (await ReadValidationAccounts(username)).All(account => account is null)
         || await HasWalletRow(username);
 
     private static async Task<bool> HasWalletRow(string username)

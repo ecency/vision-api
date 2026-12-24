@@ -28,7 +28,7 @@ public class TokenCheckUnavailableTests : IDisposable
 
     public void Dispose()
     {
-        PrivateApi.ValidationAccounts = names => HiveClients.Default.GetAccounts(names);
+        PrivateApi.ValidationAccounts = names => HiveClients.Default.FindAccounts(names);
         PrivateApi.ResetHivesignerCache();
     }
 
@@ -263,6 +263,17 @@ public class TokenCheckUnavailableTests : IDisposable
         Assert.NotEqual(timeout.Key, transport.Key);
         Assert.Equal(transport.Key,
             PrivateApi.UnavailableLog("account read failed", new HttpRequestException("other")).Key);
+    }
+
+    [Fact]
+    public void TheUnavailableLogHoldsNoAddressOfARequest()
+    {
+        var log = PrivateApi.UnavailableLog("wallet row read failed",
+            new UpstreamTimeoutException("http://service.internal/user?username=alice", new TaskCanceledException()));
+
+        Assert.Contains("UpstreamTimeoutException", log.Line);
+        Assert.DoesNotContain("alice", log.Line);
+        Assert.DoesNotContain("service.internal", log.Line);
     }
 
     [Fact]

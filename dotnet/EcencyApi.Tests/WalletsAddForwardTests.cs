@@ -62,7 +62,7 @@ public class WalletsAddForwardTests : IDisposable
         await PrivateApi.WalletsAdd(ctx);
 
         var expected = JsonNode.Parse(
-            """{"username":"alice","token":"SOL","address":"a1","meta":{"k":"v"},"proof":{"signature":"sig"}}""");
+            """{"username":"alice","token":"SOL","address":"a1","meta":{"k":"v"},"proof":{"signature":"sig"},"logged_in":false}""");
         Assert.Equal(expected!.ToJsonString(), (await _received.WaitAsync(TimeSpan.FromSeconds(10)))!.ToJsonString());
         Assert.Equal(406, ctx.Response.StatusCode);
         Assert.Contains("the reason", CurationDeskTestSupport.Body(ctx));

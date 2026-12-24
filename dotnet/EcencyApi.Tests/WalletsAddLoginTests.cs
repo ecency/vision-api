@@ -24,6 +24,7 @@ public class WalletsAddLoginTests : IDisposable
     private bool _rowStored;
     private int _rowStatus = 200;
     private int _chainReads;
+    private JsonNode? _stored;
 
     public WalletsAddLoginTests()
     {
@@ -44,7 +45,7 @@ public class WalletsAddLoginTests : IDisposable
     {
         ApiClient.AuthSource = _authBefore;
         ApiClient.AddrSource = _addrBefore;
-        PrivateApi.ValidationAccounts = names => HiveClients.Default.GetAccounts(names);
+        PrivateApi.ValidationAccounts = names => HiveClients.Default.FindAccounts(names);
         PrivateApi.ResetHivesignerCache();
         _upstream.Close();
     }
@@ -64,6 +65,7 @@ public class WalletsAddLoginTests : IDisposable
             catch { return; }
             var url = ctx.Request.Url!.PathAndQuery;
             lock (_requests) _requests.Add($"{ctx.Request.HttpMethod} {url}");
+            if (url == "/wallet") _stored = JsonNode.Parse(await new StreamReader(ctx.Request.InputStream).ReadToEndAsync());
             var answer = url.StartsWith("/signup/exist-wallet-user", StringComparison.Ordinal)
                 ? $$"""{"exist":{{(_rowStored ? "true" : "false")}}}"""
                 : """{"wallets":[]}""";
@@ -79,9 +81,10 @@ public class WalletsAddLoginTests : IDisposable
         get { lock (_requests) return _requests.Contains("POST /wallet"); }
     }
 
-    private static async Task<(int Status, string Body, string RetryAfter)> Add(JsonNode? username, string? code = null)
+    private static async Task<(int Status, string Body, string RetryAfter)> Add(JsonNode? username, string? code = null, JsonObject? extra = null)
     {
-        var body = new JsonObject { ["username"] = username, ["token"] = "ETH", ["address"] = "0xabc" };
+        var body = extra ?? new JsonObject();
+        (body["username"], body["token"], body["address"]) = (username, "ETH", "0xabc");
         if (code != null) body["code"] = code;
         var ctx = CurationDeskTestSupport.Post("/private-api/wallets-add", body.ToJsonString());
         await ServerErrors.Handle(ctx, () => PrivateApi.WalletsAdd(ctx));
@@ -93,8 +96,21 @@ public class WalletsAddLoginTests : IDisposable
     {
         var answer = await Add("alice");
 
-        Assert.Equal((401, "Unauthorized"), (answer.Status, answer.Body));
+        // The sign-up page shows the message of the answer.
+        Assert.Equal((401, """{"code":401,"message":"Log in to this account to add a wallet to it"}"""),
+            (answer.Status, answer.Body));
         Assert.False(Stored);
+    }
+
+    [Fact]
+    public async Task TheServiceIsToldWhetherTheAccountWasLoggedIn()
+    {
+        await Add("alice", TokenCheckUnavailableTests.Code(TokenCheckUnavailableTests.Key));
+        Assert.True(_stored!["logged_in"]!.GetValue<bool>());
+
+        Chain(_ => new JsonArray());
+        await Add("newcomer", extra: new JsonObject { ["logged_in"] = true });
+        Assert.False(_stored!["logged_in"]!.GetValue<bool>());
     }
 
     [Fact]
