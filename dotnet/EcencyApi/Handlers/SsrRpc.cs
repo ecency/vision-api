@@ -113,8 +113,7 @@ public static partial class SsrRpc
         // without them is asked instead (see HiveRpcClient.CallMethod).
         // bridge.list_votes is deliberately absent: only the client-side votes
         // dialog reads it, and with no twin to fall back to, a node at the head of
-        // the pool that lacks it would answer every call with an RPC error,
-        // which neither fails over nor counts against the node.
+        // the pool that lacks it would cost every call a second request.
         new MethodPolicy("bridge", "get_ranked_posts_v2", 15_000, CallClass.Heavy, Fallback: "get_ranked_posts"),
         new MethodPolicy("bridge", "get_account_posts_v2", 30_000, CallClass.Heavy, Fallback: "get_account_posts"),
         new MethodPolicy("bridge", "get_discussion_v2", 30_000, CallClass.Heavy, Fallback: "get_discussion"),
@@ -380,15 +379,15 @@ public static partial class SsrRpc
             Interlocked.Increment(ref counter.RateLimited);
             return new Resolution(Outcome.RateLimited, Array.Empty<byte>(), e.Message, e.RetryAfterMs);
         }
-        catch (HiveRpcClient.RpcException e)
-        {
-            Interlocked.Increment(ref counter.Error);
-            return new Resolution(Outcome.RpcError, Array.Empty<byte>(), e.Message);
-        }
         catch (Exception e) when (HiveRpcClient.IsNodeFailure(e))
         {
             Interlocked.Increment(ref counter.Error);
             return new Resolution(Outcome.Upstream, Array.Empty<byte>(), e.Message);
+        }
+        catch (HiveRpcClient.RpcException e)
+        {
+            Interlocked.Increment(ref counter.Error);
+            return new Resolution(Outcome.RpcError, Array.Empty<byte>(), e.Message);
         }
         catch (Exception e)
         {

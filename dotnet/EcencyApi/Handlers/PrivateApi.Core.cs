@@ -313,19 +313,25 @@ public static partial class PrivateApi
 
     /// <summary>
     /// The log line for an unavailable check, and the key it is written once under:
-    /// the cause's type and message only, never the code or the request, once per
-    /// reason and cause type, since a node outage fails every request the same way.
+    /// the cause's type and message only, never the code or the request (which a
+    /// timeout of the service names), once per reason and cause type, since a node
+    /// outage fails every request the same way.
     /// </summary>
     internal static (string Key, string Line) UnavailableLog(string reason, Exception? inner)
     {
         var type = inner?.GetType().Name ?? "-";
-        var cause = inner is null ? "" : $" ({type}: {inner.Message})";
+        var cause = inner switch
+        {
+            null => "",
+            UpstreamTimeoutException => $" ({type})",
+            _ => $" ({type}: {inner.Message})",
+        };
         return ($"Token check unavailable: {reason} [{type}]", $"Token check unavailable: {reason}{cause}");
     }
 
     /// <summary>The chain read behind token validation (tests answer it).</summary>
     internal static Func<IEnumerable<string?>, Task<JsonArray?>> ValidationAccounts =
-        names => HiveClients.Default.GetAccounts(names);
+        names => HiveClients.Default.FindAccounts(names);
 
     /// <summary>The HiveSigner app id Ecency's clients sign in as.</summary>
     internal const string EcencyApp = "ecency.app";

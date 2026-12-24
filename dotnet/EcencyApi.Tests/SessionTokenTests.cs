@@ -43,7 +43,7 @@ public class SessionTokenTests : IDisposable
 
     public void Dispose()
     {
-        PrivateApi.ValidationAccounts = names => HiveClients.Default.GetAccounts(names);
+        PrivateApi.ValidationAccounts = names => HiveClients.Default.FindAccounts(names);
         PrivateApi.ResetHivesignerCache();
     }
 

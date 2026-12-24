@@ -251,6 +251,13 @@ AI_IMAGES_DIVERGENCE = (
     "no behavior the reference ever had is changing."
 )
 
+WALLETS_ADD_DIVERGENCE = (
+    "The reference build forwards every wallets-add body. This one answers 406 with the "
+    "service's own body for a name that is not an account name, as in all three catalog "
+    "bodies, and 401 for an existing account without its login. A sign-up is forwarded "
+    "as before. Covered by WalletsAddLoginTests and WalletsAddForwardTests."
+)
+
 CURATION_DESK_DIVERGENCE = (
     "Curation desk gateway route added after the port. The reference build has no such "
     "route and answers 404 (POST) or the unmatched-GET template page; this one answers "
@@ -325,6 +332,9 @@ KNOWN_DIVERGENCES = {
         "Same request-delete rerouting as ::min.",
     "/private-api/request-delete::badcode":
         "Same request-delete rerouting as ::min.",
+    "/private-api/wallets-add::min": WALLETS_ADD_DIVERGENCE,
+    "/private-api/wallets-add::pop": WALLETS_ADD_DIVERGENCE,
+    "/private-api/wallets-add::badcode": WALLETS_ADD_DIVERGENCE,
     "/private-api/post-tips/x/x::get":
         "New cacheable GET twin of POST /private-api/post-tips. The reference build "
         "has no such route, so it answers with the unmatched-GET template page while "

@@ -25,12 +25,20 @@ public class HiveRpcFailoverTests
         /// answer with a well-formed account whose posting_json_metadata is empty.</summary>
         public bool ServesMetadata = true;
 
+        /// <summary>The JSON-RPC error a -7 answers with, and its HTTP status.</summary>
+        public (int Code, string Message) RpcError = (-32603, "Internal Error");
+        public int RpcErrorStatus = 200;
+
+        /// <summary>A node that does not have the account yet: get_accounts is [].</summary>
+        public bool KnowsTheAccount = true;
+
         /// <summary>Headers added to every response.</summary>
         public Dictionary<string, string> Headers = new();
 
         // A healthy node's get_accounts result. Account-metadata presence matters:
         // GetAccounts prefers a node that serves it, so the default stub carries it.
         private string AccountResultBody =>
+            !KnowsTheAccount ? """{"jsonrpc":"2.0","id":1,"result":[]}""" :
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{\"name\":\"served-by\",\"port\":\"" + Url
             + "\",\"posting_json_metadata\":" + (ServesMetadata ? "\"{\\\"profile\\\":{}}\"" : "\"\"") + "}]}";
 
@@ -120,6 +128,16 @@ public class HiveRpcFailoverTests
                         "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32602,\"message\":\"Assert Exception:unknown method: bridge_api"
                         + bare + "\"}}");
                     status = 200;
+                }
+                else if (status == -7)
+                {
+                    body = Encoding.UTF8.GetBytes(new JsonObject
+                    {
+                        ["jsonrpc"] = "2.0",
+                        ["id"] = 1,
+                        ["error"] = new JsonObject { ["code"] = RpcError.Code, ["message"] = RpcError.Message },
+                    }.ToJsonString());
+                    status = RpcErrorStatus;
                 }
                 else
                 {
@@ -512,10 +530,13 @@ public class HiveRpcFailoverTests
         Assert.Contains(" fail=- ", line);
     }
 
-    [Fact]
-    public async Task TheNodeTrace_KeepsA5xxApart_WithTheLimitersHeaders()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Upstream backend returned an error.")] // a gateway's word on its backend
+    public async Task TheNodeTrace_KeepsA5xxApart_WithTheLimitersHeaders(string? says)
     {
-        await using var overloaded = new StubNode(() => 503);
+        await using var overloaded = says == null ? new StubNode(() => 503)
+            : new StubNode(() => -7) { RpcError = (-32603, says), RpcErrorStatus = 503 };
         overloaded.Headers["Server"] = "nginx";
         overloaded.Headers["X-RateLimit-Limit"] = "10";
         await using var good = new StubNode(() => 200);
@@ -781,6 +802,52 @@ public class HiveRpcFailoverTests
         Assert.Equal(a.Url, accounts[0]!["port"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task ANodeThatDoesNotKnowTheAccount_DoesNotTakeItAwayFromOneThatDoes()
+    {
+        await using var stripped = new StubNode(() => 200) { ServesMetadata = false };
+        await using var behind = new StubNode(() => 200) { KnowsTheAccount = false };
+        var client = new HiveRpcClient(new[] { stripped.Url, behind.Url }, timeoutMs: 1500);
+
+        Assert.Equal(stripped.Url, (await client.GetAccounts(new[] { "good-karma" }))![0]!["port"]!.GetValue<string>());
+        Assert.Equal(1, behind.Hits);
+    }
+
+    [Fact]
+    public async Task FindAccounts_AsksASecondNodeBeforeAnAccountIsMissing()
+    {
+        await using var behind = new StubNode(() => 200) { KnowsTheAccount = false };
+        await using var good = new StubNode(() => 200) { ServesMetadata = false };
+        await using var third = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { behind.Url, good.Url, third.Url }, timeoutMs: 1500);
+
+        Assert.Equal(good.Url, (await client.FindAccounts(new[] { "newcomer" }))![0]!["port"]!.GetValue<string>());
+        // Found: nobody else is asked, whatever it has or lacks.
+        Assert.Equal((1, 1, 0), (behind.Hits, good.Hits, third.Hits));
+
+        good.KnowsTheAccount = false;
+        Assert.Empty((await client.FindAccounts(new[] { "newcomer" }))!);
+        Assert.Equal((2, 2, 0), (behind.Hits, good.Hits, third.Hits));
+    }
+
+    [Fact]
+    public async Task FindAccounts_DoesNotSayAnAccountIsMissing_WhenNoSecondNodeAnswers()
+    {
+        await using var behind = new StubNode(() => 200) { KnowsTheAccount = false };
+        await using var down = new StubNode(() => 500);
+        await using var refusing = new StubNode(() => -4);
+
+        foreach (var second in new[] { down, refusing })
+        {
+            var client = new HiveRpcClient(new[] { behind.Url, second.Url }, timeoutMs: 1500);
+            var ex = await Assert.ThrowsAnyAsync<Exception>(() => client.FindAccounts(new[] { "newcomer" }));
+            Assert.True(HiveRpcClient.IsNodeFailure(ex));
+        }
+
+        // A pool of one has nobody else to ask.
+        Assert.Empty((await new HiveRpcClient(new[] { behind.Url }, timeoutMs: 1500).FindAccounts(new[] { "newcomer" }))!);
+    }
+
     // The probe is optional, so its failure must not fail the request: an RPC-level
     // error from the node we only consulted to improve on an answer we already hold
     // would otherwise turn a call that previously succeeded into a hard failure.
@@ -1030,5 +1097,319 @@ public class HiveRpcFailoverTests
 
         await Assert.ThrowsAnyAsync<Exception>(() =>
             client.Call("condenser_api", "get_accounts", new JsonArray()));
+    }
+
+    private static readonly JsonArray NoParams = new();
+
+    private static Task<JsonNode?> GetAccounts(HiveRpcClient client) =>
+        client.Call("condenser_api", "get_accounts", NoParams.DeepClone());
+
+    private static long Stat(HiveRpcClient client, int node, string name) =>
+        client.HealthSnapshot()[node]![name]!.GetValue<long>();
+
+    [Fact]
+    public async Task ANodeWhoseBackendIsDown_IsPassedOver_AndLosesItsPlace()
+    {
+        // It answers every call at once with an error of its own, under HTTP 200.
+        // Taken for an answer, that made it the quickest node of the pool.
+        var broken = false;
+        await using var first = new StubNode(() => broken ? -7 : 200);
+        await using var second = new StubNode(() => 200);
+        await using var third = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { first.Url, second.Url, third.Url }, timeoutMs: 1500,
+            failoverThreshold: 2, clock: () => 1);
+        for (var i = 0; i < 3; i++) await GetAccounts(client);
+        Assert.Equal(3, first.Hits);
+
+        broken = true;
+        for (var i = 0; i < 20; i++) Assert.NotNull(await GetAccounts(client));
+
+        // Asked once, not a second time on the spot, and not again while the mark lasts.
+        Assert.Equal(4, first.Hits);
+        Assert.Equal(1, Stat(client, 0, "failures"));
+        Assert.True(client.HealthSnapshot()[0]!["recent_failure"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData(-32603, "Internal Error")]
+    [InlineData(-32603, "Upstream backend returned an error.")]
+    [InlineData(-32000, "Server error")]
+    [InlineData(-32000, "Unknown exception")]
+    [InlineData(-32003, "Unable to acquire database lock")]
+    [InlineData(-32602, "Unable to parse endpoint data.")]
+    [InlineData(-32600, "Received an invalid response from the endpoint.")]
+    [InlineData(-32700, "Unable to send request to endpoint.")]
+    [InlineData(1000, "Request Timeout")]
+    [InlineData(1100, "Upstream response error")]
+    public async Task AnErrorOfTheNodeItself_IsServedByTheNextNode_AndCountsAgainstTheFirst(int code, string message)
+    {
+        await using var broken = new StubNode(() => -7) { RpcError = (code, message) };
+        await using var good = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { broken.Url, good.Url }, timeoutMs: 1500);
+
+        var result = await GetAccounts(client);
+
+        Assert.Equal(good.Url, result![0]!["port"]!.GetValue<string>());
+        Assert.Equal(1, broken.Hits);
+        Assert.Equal(1, Stat(client, 0, "failures"));
+        Assert.Equal(0, Stat(client, 0, "ok"));
+    }
+
+    [Theory]
+    [InlineData(-32602, "Assert Exception:Post a/internal-error does not exist")]
+    [InlineData(-32602, "Assert Exception:Post a/Could not find API x does not exist")]
+    [InlineData(-32602, "Invalid parameters")]
+    [InlineData(-31999, "Invalid parameters")]
+    [InlineData(-32003, "Assert Exception:start.size() == 3: bad key")]
+    [InlineData(-32000, "Parse Error:Couldn't parse uint64_t")]
+    [InlineData(-32000, "Bad Cast:Invalid cast from type 'string_type' to Array")]
+    [InlineData(-32700, "Parse error")]
+    [InlineData(-32600, "Invalid JSON-RPC")]
+    public async Task AnErrorAboutTheRequest_IsTheAnswer_AndNoOtherNodeIsAsked(int code, string message)
+    {
+        await using var first = new StubNode(() => -7) { RpcError = (code, message) };
+        await using var second = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { first.Url, second.Url }, timeoutMs: 1500);
+
+        var ex = await Assert.ThrowsAsync<HiveRpcClient.RpcException>(() => GetAccounts(client));
+
+        Assert.Equal(message, ex.Message);
+        Assert.Equal(1, first.Hits);
+        Assert.Equal(0, second.Hits);
+        Assert.Equal(1, Stat(client, 0, "ok"));
+        Assert.Equal(0, Stat(client, 0, "failures"));
+    }
+
+    [Theory]
+    [InlineData(-32601, "Method not found")]
+    [InlineData(-32601, "Api not found bridge")]
+    [InlineData(-32602, "Assert Exception:unknown method: bridge_apiget_profile")]
+    [InlineData(-32602, "Assert Exception:unknown method: bridge.get_profile")]
+    [InlineData(-32002, "Assert Exception:api_itr != data._registered_apis.end(): Could not find API bridge")]
+    [InlineData(-32002, "Assert Exception:method_itr != api_itr->second.end(): Could not find method get_profile")]
+    [InlineData(-32000, "Assert Exception:false: Supported by hivemind")]
+    [InlineData(-32603, "Unable to map request to endpoint.")]
+    public async Task ANodeThatDoesNotOfferAMethod_IsPassedOverForItOnly(int code, string message)
+    {
+        await using var partial = new StubNode(m => m == "bridge.get_profile" ? -7 : 200) { RpcError = (code, message) };
+        await using var full = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { partial.Url, full.Url }, timeoutMs: 1500);
+
+        for (var i = 0; i < 3; i++) await GetAccounts(client); // the first node leads the pool
+
+        for (var i = 0; i < 2; i++)
+        {
+            var served = await client.CallMethod("bridge.get_profile", new JsonObject { ["account"] = "a" });
+            Assert.Equal(full.Url, served![0]!["port"]!.GetValue<string>());
+        }
+        // Once for each of the two, no second try on the spot.
+        Assert.Equal(3 + 2, partial.Hits);
+
+        // Its other methods are still asked there first: the lack is no failure.
+        Assert.Equal(0, Stat(client, 0, "failures"));
+        Assert.Equal(0, Stat(client, 0, "parked_for_ms"));
+        Assert.Equal(partial.Url, (await GetAccounts(client))![0]!["port"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData("condenser_apiget_following")]
+    [InlineData("condenser_api.get_following")]
+    public async Task TheLegacyForm_AlsoGoesOnFromANodeWithoutTheMethod(string named)
+    {
+        await using var partial = new StubNode(() => -7) { RpcError = (-32602, $"Assert Exception:unknown method: {named}") };
+        await using var full = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { partial.Url, full.Url }, timeoutMs: 1500);
+
+        Assert.NotNull(await client.Call("condenser_api", "get_following", NoParams.DeepClone()));
+
+        Assert.Equal((1, 1), (partial.Hits, full.Hits));
+        Assert.Equal(0, Stat(client, 0, "ok"));
+    }
+
+    [Fact]
+    public async Task AGatewayWithoutTheRoute_KeepsItsPlace_AlsoUnderA404()
+    {
+        await using var partial = new StubNode(m => m == "bridge.get_profile" ? -7 : 200)
+            { RpcError = (-32603, "Unable to map request to endpoint."), RpcErrorStatus = 404 };
+        await using var full = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { partial.Url, full.Url }, timeoutMs: 1500);
+
+        Assert.NotNull(await client.CallMethod("bridge.get_profile", new JsonObject()));
+
+        Assert.Equal((1, 1), (partial.Hits, full.Hits));
+        Assert.Equal(0, Stat(client, 0, "failures"));
+    }
+
+    [Theory]
+    [InlineData(500, -32602, "Unable to parse endpoint data.")]
+    [InlineData(500, -32600, "Received an invalid response from the endpoint.")]
+    [InlineData(503, -32700, "Unable to send request to endpoint.")]
+    [InlineData(502, -32603, "Upstream backend returned an error.")]
+    public async Task AGatewaysErrorOfItsBackend_IsReadUnderItsHttpStatus(int status, int code, string message)
+    {
+        await using var broken = new StubNode(() => -7) { RpcError = (code, message), RpcErrorStatus = status };
+        await using var alike = new StubNode(() => -7) { RpcError = (code, message), RpcErrorStatus = status };
+        await using var good = new StubNode(() => 200);
+
+        var client = new HiveRpcClient(new[] { broken.Url, good.Url }, timeoutMs: 1500);
+        Assert.NotNull(await GetAccounts(client));
+        Assert.Equal(1, broken.Hits);
+        Assert.Equal(1, Stat(client, 0, "failures"));
+
+        // Every node alike: it is about the request, no node is marked.
+        client = new HiveRpcClient(new[] { broken.Url, alike.Url }, timeoutMs: 1500);
+        var ex = await Assert.ThrowsAsync<HiveRpcClient.RpcException>(() => GetAccounts(client));
+        Assert.Equal(message, ex.Message);
+        Assert.Equal((0L, 0L), (Stat(client, 0, "failures"), Stat(client, 1, "failures")));
+    }
+
+    [Fact]
+    public async Task ANodeThatAnsweredSinceItsFault_IsNotMarkedByTheOlderFault()
+    {
+        // The fault counts once the next node answered; meanwhile the node may be well again.
+        var asked = 0;
+        using var secondMayAnswer = new ManualResetEventSlim();
+        await using var recovered = new StubNode(() => Interlocked.Increment(ref asked) == 1 ? -7 : 200);
+        await using var slow = new StubNode(() => { secondMayAnswer.Wait(5000); return 200; });
+        var client = new HiveRpcClient(new[] { recovered.Url, slow.Url }, timeoutMs: 5000);
+
+        var first = GetAccounts(client);
+        while (slow.Hits == 0) await Task.Delay(5);
+        Assert.NotNull(await GetAccounts(client));
+        secondMayAnswer.Set();
+        Assert.NotNull(await first);
+
+        Assert.Equal(1, Stat(client, 0, "failures"));
+        Assert.Equal(0, client.HealthSnapshot()[0]!["consecutive_failures"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task AnyOtherErrorUnderAnHttpStatus_IsStillTheNodeFailing()
+    {
+        await using var refusing = new StubNode(() => -7) { RpcError = (-32602, "Invalid parameters"), RpcErrorStatus = 500 };
+        await using var good = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { refusing.Url, good.Url }, timeoutMs: 1500, failoverThreshold: 1);
+
+        Assert.NotNull(await GetAccounts(client));
+        Assert.Equal(1, Stat(client, 0, "failures"));
+    }
+
+    [Theory]
+    [InlineData(-32601, "Method not found")]
+    [InlineData(-32002, "Assert Exception:method_itr != api_itr->second.end(): Could not find method get_post_v2")]
+    public async Task TheOlderTwin_IsAsked_HoweverANodeSaysItLacksTheNewMethod(int code, string message)
+    {
+        await using var old = new StubNode(m => m.EndsWith("_v2") ? -7 : 200) { RpcError = (code, message) };
+        var client = new HiveRpcClient(new[] { old.Url }, timeoutMs: 1500, failoverThreshold: 1);
+
+        for (var i = 0; i < 2; i++)
+        {
+            Assert.NotNull(await client.CallMethod("bridge.get_post_v2", new JsonObject(),
+                fallback: ("bridge.get_post", new JsonObject(), "bridge.*_v2")));
+        }
+
+        // The new method once, then the older one directly.
+        Assert.Equal(3, old.Hits);
+    }
+
+    [Fact]
+    public async Task ANodeThatHasNeitherOfTheTwins_IsPassedOver()
+    {
+        await using var neither = new StubNode(m => m.EndsWith("_v2") ? -6 : -7)
+            { RpcError = (-32602, "Assert Exception:unknown method: bridge.get_post") };
+        await using var good = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { neither.Url, good.Url }, timeoutMs: 1500, failoverThreshold: 1);
+
+        Assert.NotNull(await client.CallMethod("bridge.get_post_v2", new JsonObject(),
+            fallback: ("bridge.get_post", new JsonObject(), "bridge.*_v2")));
+        Assert.Equal((2, 1), (neither.Hits, good.Hits));
+    }
+
+    [Fact]
+    public async Task ANodeWithoutTheMethodAmongThrottledOnes_IsThrottling()
+    {
+        await using var partial = new StubNode(() => -7) { RpcError = (-32601, "Method not found") };
+        await using var throttled = new StubNode(() => 429);
+        var client = new HiveRpcClient(new[] { partial.Url, throttled.Url }, timeoutMs: 500, failoverThreshold: 1);
+
+        await Assert.ThrowsAsync<HiveRpcClient.UpstreamRateLimitedException>(() => GetAccounts(client));
+    }
+
+    [Fact]
+    public async Task AnErrorEveryNodeGivesAlike_ReachesTheCaller_AndCountsAgainstNoNode()
+    {
+        // One request that every backend stumbles over must not cost the pool its order.
+        await using var a = new StubNode(() => -7);
+        await using var b = new StubNode(() => -7);
+        await using var c = new StubNode(() => -7);
+        var client = new HiveRpcClient(new[] { a.Url, b.Url, c.Url }, timeoutMs: 1500);
+
+        for (var i = 0; i < 4; i++)
+        {
+            var ex = await Assert.ThrowsAsync<HiveRpcClient.RpcException>(() => GetAccounts(client));
+            Assert.Equal("Internal Error", ex.Message);
+        }
+
+        // Each node once per call, no same-node retry.
+        Assert.Equal((4, 4, 4), (a.Hits, b.Hits, c.Hits));
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(0, Stat(client, i, "failures"));
+            Assert.Equal(0, Stat(client, i, "parked_for_ms"));
+        }
+    }
+
+    [Fact]
+    public async Task ANodeFailure_CountsAlsoWhenTheNextNodeRefusesTheRequest()
+    {
+        await using var broken = new StubNode(() => -7);
+        await using var good = new StubNode(() => -7) { RpcError = (-32602, "Assert Exception:Post a/b does not exist") };
+        var client = new HiveRpcClient(new[] { broken.Url, good.Url }, timeoutMs: 1500);
+
+        var ex = await Assert.ThrowsAsync<HiveRpcClient.RpcException>(() => GetAccounts(client));
+
+        Assert.Equal("Assert Exception:Post a/b does not exist", ex.Message);
+        Assert.Equal(1, Stat(client, 0, "failures"));
+        Assert.Equal(1, Stat(client, 1, "ok"));
+    }
+
+    [Fact]
+    public async Task ABrokenNodeAmongThrottledOnes_IsNotReportedAsThrottling()
+    {
+        await using var broken = new StubNode(() => -7);
+        await using var throttled = new StubNode(() => 429);
+        var client = new HiveRpcClient(new[] { broken.Url, throttled.Url }, timeoutMs: 500, failoverThreshold: 1);
+
+        var ex = await Assert.ThrowsAnyAsync<Exception>(() => GetAccounts(client));
+
+        Assert.IsNotType<HiveRpcClient.UpstreamRateLimitedException>(ex);
+    }
+
+    [Fact]
+    public async Task PreferenceProbeHittingABrokenNode_GoesOnToTheNext()
+    {
+        await using var stripped = new StubNode(() => 200) { ServesMetadata = false };
+        await using var broken = new StubNode(() => -7);
+        await using var full = new StubNode(() => 200);
+        var client = new HiveRpcClient(new[] { stripped.Url, broken.Url, full.Url }, timeoutMs: 1500);
+
+        var accounts = await client.GetAccounts(new[] { "good-karma" });
+
+        Assert.Equal(full.Url, accounts![0]!["port"]!.GetValue<string>());
+        Assert.Equal(1, Stat(client, 1, "failures"));
+    }
+
+    [Fact]
+    public async Task PreferenceProbeHittingOnlyABrokenNode_StillReturnsTheFirstAnswer()
+    {
+        await using var stripped = new StubNode(() => 200) { ServesMetadata = false };
+        await using var broken = new StubNode(() => -7);
+        var client = new HiveRpcClient(new[] { stripped.Url, broken.Url }, timeoutMs: 1500);
+
+        var accounts = await client.GetAccounts(new[] { "good-karma" });
+
+        Assert.Equal(stripped.Url, accounts![0]!["port"]!.GetValue<string>());
+        // Another node did answer this request, so the failure is the node's.
+        Assert.Equal(1, Stat(client, 1, "failures"));
     }
 }

@@ -84,6 +84,9 @@ public static class HiveExplorer
     {
         try
         {
+            // No account has another name, and a gateway may refuse the whole request for one.
+            if (username is null || !PrivateApi.IsAccountNameShape(username)) throw new Exception("Not an account name");
+
             var data = await HiveClients.Default.GetAccounts(new[] { username });
 
             if (data is { Count: > 0 })

@@ -474,12 +474,56 @@ public static partial class PrivateApi
 
     public static async Task WalletsAdd(HttpContext ctx)
     {
-        // No auth in the Node handler — forwarded as-is.
         var body = await ctx.ReadBody();
+        // The name that is checked has to be the name the service stores.
+        if (body.Str("username") is not { } username || !HiveNames.IsAccountName(username))
+        {
+            await ctx.SendJson(406, new JsonObject { ["code"] = 16, ["message"] = "Not a valid username" });
+            return;
+        }
+        var loggedIn = await ValidateCode(body) == username;
+        if (!loggedIn && !await IsSignUp(username))
+        {
+            await ctx.SendJson(401, new JsonObject
+            {
+                ["code"] = 401, ["message"] = "Log in to this account to add a wallet to it",
+            });
+            return;
+        }
         var data = new JsonObject();
         MiscCopyIfPresent(data, body, "username", "token", "address", "meta", "status", "proof");
+        // The service reads the chain once more, and later: it is told what was checked here.
+        data["logged_in"] = loggedIn;
         // The service may look the wallet up on its chain before it answers.
         await Upstream.Pipe(ApiClient.ApiRequest("wallet", HttpMethod.Post, null, data, null, 30000), ctx);
+    }
+
+    /// <summary>
+    /// An account links its wallets with its own login. A name with no account yet is a
+    /// sign-up, which has no login and is checked by the service. A sign-up can arrive
+    /// again after its account appeared; the service then answers from the stored row
+    /// and writes nothing, so a name that has a row is passed on too.
+    /// </summary>
+    private static async Task<bool> IsSignUp(string username) =>
+        (await ReadValidationAccounts(username)).All(account => account is null)
+        || await HasWalletRow(username);
+
+    private static async Task<bool> HasWalletRow(string username)
+    {
+        UpstreamResponse answer;
+        try
+        {
+            answer = await ApiClient.ApiRequest($"signup/exist-wallet-user?username={username}", HttpMethod.Get);
+        }
+        catch (Exception err)
+        {
+            throw Unavailable("wallet row read failed", err);
+        }
+
+        return answer.Status == 200 && (answer.Json as JsonObject)?["exist"] is JsonValue exist
+            && exist.TryGetValue(out bool stored)
+                ? stored
+                : throw Unavailable("wallet row read gave no answer");
     }
 
     public static async Task WalletsUpdate(HttpContext ctx)
